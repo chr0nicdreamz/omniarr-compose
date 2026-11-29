@@ -2507,27 +2507,45 @@ async def api_get_keyword_rules(db: Session = Depends(get_db)):
 
 @app.post("/api/rules/keywords")
 async def api_update_keyword_rules(payload: dict, db: Session = Depends(get_db)):
-    mapping = {
-        "required_keywords": "required_keywords",
-        "must_contain": "required_keywords",
-        "blocked_keywords": "blocked_keywords",
-        "must_not_contain": "blocked_keywords",
-        "preferred_keywords": "preferred_keywords",
-        "preferred_keyword_score": "preferred_keyword_score",
-    }
-    for src_k, dst_k in mapping.items():
-        if src_k in payload:
-            val = payload[src_k]
-            if isinstance(val, list):
-                val = ", ".join(str(x).strip() for x in val if str(x).strip())
-            row = db.query(AppSetting).filter_by(key=dst_k).first()
-            if row:
-                row.value = str(val)
-            else:
-                db.add(AppSetting(key=dst_k, value=str(val)))
+    if not isinstance(payload, dict):
+        payload = {}
+
+    def _norm_kw_str(val):
+        if val is None:
+            return None
+        if isinstance(val, (list, tuple, set)):
+            return ", ".join(str(x).strip() for x in val if str(x).strip())
+        return str(val).strip()
+
+    updates = {}
+    req_v = _norm_kw_str(payload.get("required_keywords", payload.get("release_include_terms")))
+    blk_v = _norm_kw_str(payload.get("blocked_keywords", payload.get("release_exclude_terms")))
+    prf_v = _norm_kw_str(payload.get("preferred_keywords"))
+    if req_v is not None:
+        updates["required_keywords"] = req_v
+        updates["release_include_terms"] = req_v
+    if blk_v is not None:
+        updates["blocked_keywords"] = blk_v
+        updates["release_exclude_terms"] = blk_v
+    if prf_v is not None:
+        updates["preferred_keywords"] = prf_v
+    if "preferred_keyword_score" in payload and payload["preferred_keyword_score"] is not None:
+        try:
+            updates["preferred_keyword_score"] = str(int(payload["preferred_keyword_score"]))
+        except (TypeError, ValueError):
+            pass
+
+    from .models import AppSetting
+    for k, v in updates.items():
+        row = db.query(AppSetting).filter(AppSetting.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(AppSetting(key=k, value=v))
     db.commit()
     cfg = get_settings(db)
-    return {"ok": True, "rules": get_keyword_rules(cfg)}
+    rules = get_keyword_rules(cfg)
+    return {"ok": True, "updated_keys": sorted(updates.keys()), "rules": rules}
 
 @app.get("/api/wanted")
 async def api_get_wanted(
