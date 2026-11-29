@@ -1567,6 +1567,12 @@
                         <label class="block text-xs text-slate-400 mb-1">Post-Import Webhook URL (Optional)</label>
                         <input type="url" name="post_import_webhook_url" value="{{ cfg.post_import_webhook_url or '' }}" placeholder="http://..." class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
                     </div>
+                    <div class="md:col-span-2 flex flex-wrap items-center gap-3 pt-1">
+                        <button type="button" onclick="omniTestHooks()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
+                            ⚡ Test Post-Import Hooks
+                        </button>
+                        <span id="omni-hooks-test-out" class="text-xs font-mono text-slate-400"></span>
+                    </div>
                 </div>
             </div>
 
@@ -1603,6 +1609,19 @@
                         <label class="block text-xs text-slate-400 mb-1">Default Wanted / Cutoff Page Size</label>
                         <input type="number" name="wanted_page_size" value="{{ cfg.wanted_page_size or 50 }}" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm">
                     </div>
+                    <div class="md:col-span-2 flex flex-wrap items-center gap-2 pt-1">
+                        <button type="button" onclick="omniLoadWantedCutoff('wanted')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
+                            View Wanted
+                        </button>
+                        <button type="button" onclick="omniLoadWantedCutoff('cutoff')" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 px-3 py-1.5 rounded text-xs font-medium">
+                            View Cutoff Unmet
+                        </button>
+                        <button type="button" onclick="omniSearchCutoffUpgrades()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-semibold">
+                            ⚡ Search Cutoff Upgrades
+                        </button>
+                        <span id="omni-wanted-cutoff-meta" class="text-xs text-slate-400 ml-1"></span>
+                    </div>
+                    <div id="omni-wanted-cutoff-list" class="md:col-span-2 space-y-1.5 max-h-64 overflow-y-auto text-xs"></div>
                 </div>
             </div>
 
@@ -2525,6 +2544,39 @@ window.omniHandlePosterImgError = function(imgEl) {
   if (raw) {
     imgEl.src = "/api/poster-proxy?url=" + encodeURIComponent(raw);
   }
+};
+</script>
+
+
+<script>
+window.omniTestHooks = async function() {
+  const out = document.getElementById("omni-hooks-test-out");
+  if (out) out.textContent = "Testing hooks...";
+  const res = await fetch("/api/hooks/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  const data = await res.json().catch(() => ({}));
+  if (out) out.textContent = JSON.stringify(data.results || data);
+};
+window.omniLoadWantedCutoff = async function(mode = "wanted") {
+  const meta = document.getElementById("omni-wanted-cutoff-meta");
+  const list = document.getElementById("omni-wanted-cutoff-list");
+  if (!meta || !list) return;
+  meta.textContent = "Loading...";
+  const url = mode === "cutoff" ? "/api/wanted/cutoff?limit=50" : "/api/wanted?limit=50";
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({ items: [] }));
+  const items = data.items || [];
+  meta.textContent = mode === "cutoff" ? `Cutoff unmet: ${items.length}` : `Wanted: ${items.length} of ${data.total ?? items.length}`;
+  list.innerHTML = items.length
+    ? items.map((it) => `<div class="flex justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded px-2.5 py-1.5"><span class="text-slate-100 font-medium">${it.title || ""} ${it.year ? "(" + it.year + ")" : ""}</span><span class="font-mono text-slate-400 truncate max-w-sm">${it.file_path || it.root_folder || ""}</span></div>`).join("")
+    : `<div class="text-slate-500">No items found.</div>`;
+};
+window.omniSearchCutoffUpgrades = async function() {
+  const meta = document.getElementById("omni-wanted-cutoff-meta");
+  if (meta) meta.textContent = "Searching cutoff upgrades...";
+  const res = await fetch("/api/wanted/cutoff/search?limit=3", { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (meta) meta.textContent = `Searched: ${data.searched ?? 0}, Grabbed: ${data.grabbed ?? 0}`;
+  window.omniLoadWantedCutoff("cutoff");
 };
 </script>
 

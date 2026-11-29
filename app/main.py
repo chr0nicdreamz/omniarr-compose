@@ -24,6 +24,7 @@ from .services import (
     get_settings, save_settings, get_drive_stats, get_media_roots, sync_posters_from_plex
 )
 from .importer import parse_and_import_backup
+from .services import get_hooks_config, get_keyword_rules, trigger_post_import_hooks
 
 Base.metadata.create_all(bind=engine)
 try:
@@ -645,6 +646,7 @@ async def _do_force_import_torrent(payload: dict, db: Session):
     item.status = "available"
     item.file_path = str(target_base)
     db.commit()
+    await trigger_post_import_hooks(item, str(target_base), cfg, db, event="manual_import")
 
     if cfg.get("plex_notify_import", "true") == "true":
         await trigger_plex_scan(cfg)
@@ -2447,3 +2449,165 @@ async def api_search_single_episode(
             "torrent_hash": t_hash,
         }
     return {"ok": False, "status": "failed", "query": query, "releases": releases[:10]}
+
+
+# === HOOKS, KEYWORD RULES & WANTED / CUTOFF ENDPOINTS ===
+def _item_below_cutoff(item: MediaItem, db: Session) -> tuple[bool, str]:
+    fp = (item.file_path or "").lower()
+    if not fp:
+        return False, ""
+    prof = db.query(QualityProfile).filter_by(name=item.quality_profile).first()
+    if prof and not prof.upgrade_allowed:
+        return False, ""
+    target = (prof.cutoff if prof else (item.quality_profile or "")).lower()
+    if "2160" in target and "2160" not in fp and "4k" not in fp:
+        return True, target
+    if "1080" in target and not any(k in fp for k in ("1080p", "2160p", "4k")):
+        return True, target
+    return False, target
+
+@app.get("/api/hooks/config")
+async def api_get_hooks_config(db: Session = Depends(get_db)):
+    cfg = get_settings(db)
+    return {"ok": True, "hooks": get_hooks_config(cfg)}
+
+@app.post("/api/hooks/config")
+async def api_update_hooks_config(payload: dict, db: Session = Depends(get_db)):
+    updates = {}
+    for key in ("tdarr_url", "tdarr_post_import_scan", "post_import_webhook_url", "post_import_webhook_enabled"):
+        if key in payload:
+            updates[key] = payload[key]
+    for k, v in updates.items():
+        row = db.query(AppSetting).filter_by(key=k).first()
+        if row:
+            row.value = str(v)
+        else:
+            db.add(AppSetting(key=k, value=str(v)))
+    db.commit()
+    cfg = get_settings(db)
+    return {"ok": True, "hooks": get_hooks_config(cfg)}
+
+@app.post("/api/hooks/test")
+async def api_test_hooks(payload: dict = None, db: Session = Depends(get_db)):
+    cfg = get_settings(db)
+    sample_path = (payload or {}).get("file_path") or "/data/media"
+    class _Dummy:
+        id = 0
+        title = "OmniArr Hook Test"
+        year = 2026
+        media_type = "movie"
+        quality_profile = cfg.get("default_quality", "1080p")
+    res = await trigger_post_import_hooks(_Dummy(), sample_path, cfg, db, event="test")
+    return {"ok": True, "results": res}
+
+@app.get("/api/rules/keywords")
+async def api_get_keyword_rules(db: Session = Depends(get_db)):
+    cfg = get_settings(db)
+    return {"ok": True, "rules": get_keyword_rules(cfg)}
+
+@app.post("/api/rules/keywords")
+async def api_update_keyword_rules(payload: dict, db: Session = Depends(get_db)):
+    mapping = {
+        "required_keywords": "required_keywords",
+        "must_contain": "required_keywords",
+        "blocked_keywords": "blocked_keywords",
+        "must_not_contain": "blocked_keywords",
+        "preferred_keywords": "preferred_keywords",
+        "preferred_keyword_score": "preferred_keyword_score",
+    }
+    for src_k, dst_k in mapping.items():
+        if src_k in payload:
+            val = payload[src_k]
+            if isinstance(val, list):
+                val = ", ".join(str(x).strip() for x in val if str(x).strip())
+            row = db.query(AppSetting).filter_by(key=dst_k).first()
+            if row:
+                row.value = str(val)
+            else:
+                db.add(AppSetting(key=dst_k, value=str(val)))
+    db.commit()
+    cfg = get_settings(db)
+    return {"ok": True, "rules": get_keyword_rules(cfg)}
+
+@app.get("/api/wanted")
+async def api_get_wanted(
+    media_type: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    q = db.query(MediaItem).filter(MediaItem.monitored == True, MediaItem.status == "wanted")
+    if media_type:
+        q = q.filter(MediaItem.media_type == media_type.lower())
+    total = q.count()
+    items = q.order_by(MediaItem.id.desc()).offset(max(0, offset)).limit(max(1, min(limit, 500))).all()
+    return {
+        "total": total,
+        "count": len(items),
+        "items": [
+            {
+                "id": x.id,
+                "title": x.title,
+                "year": x.year,
+                "media_type": x.media_type,
+                "quality_profile": x.quality_profile,
+                "status": x.status,
+                "root_folder": x.root_folder,
+                "file_path": x.file_path,
+            }
+            for x in items
+        ],
+    }
+
+@app.get("/api/wanted/cutoff")
+async def api_get_wanted_cutoff(
+    media_type: str | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    q = db.query(MediaItem).filter(MediaItem.monitored == True, MediaItem.status == "available")
+    if media_type:
+        q = q.filter(MediaItem.media_type == media_type.lower())
+    rows = []
+    for x in q.order_by(MediaItem.id.desc()).all():
+        below, target = _item_below_cutoff(x, db)
+        if below:
+            rows.append({
+                "id": x.id,
+                "title": x.title,
+                "year": x.year,
+                "media_type": x.media_type,
+                "quality_profile": x.quality_profile,
+                "cutoff": target,
+                "file_path": x.file_path,
+            })
+            if len(rows) >= max(1, min(limit, 500)):
+                break
+    return {"count": len(rows), "items": rows}
+
+@app.post("/api/wanted/cutoff/search")
+async def api_search_wanted_cutoff(limit: int = 3, db: Session = Depends(get_db)):
+    q = db.query(MediaItem).filter(MediaItem.monitored == True, MediaItem.status == "available").order_by(MediaItem.id.desc()).all()
+    searched = 0
+    grabbed = 0
+    for item in q:
+        if searched >= max(1, min(limit, 25)):
+            break
+        below, target = _item_below_cutoff(item, db)
+        if not below:
+            continue
+        searched += 1
+        query = f"{item.title} {item.year}" if item.year else item.title
+        releases = await search_prowlarr(query, item.media_type, item.quality_profile, db)
+        if releases:
+            best = releases[0]
+            dl_link = best.get("downloadUrl") or best.get("magnetUrl") or best.get("guid")
+            if dl_link:
+                t_hash = await send_to_qbittorrent(dl_link, item.id, db)
+                if t_hash:
+                    item.torrent_hash = t_hash
+                    item.status = "downloading"
+                    grabbed += 1
+    if grabbed:
+        db.commit()
+    return {"ok": True, "searched": searched, "grabbed": grabbed}

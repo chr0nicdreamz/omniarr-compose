@@ -233,13 +233,108 @@ def evaluate_custom_formats(title: str, profile_name: str, db: Session) -> tuple
                 continue
     return total_score, min_score
 
+
+# === POST-IMPORT HOOKS & RELEASE KEYWORD RULES ===
+def _safe_cfg_dict(cfg) -> dict:
+    return cfg if isinstance(cfg, dict) else {}
+
+def _split_csv_keywords(raw_val) -> list[str]:
+    if not raw_val:
+        return []
+    if isinstance(raw_val, (list, tuple, set)):
+        return [str(k).strip().lower() for k in raw_val if str(k).strip()]
+    return [k.strip().lower() for k in str(raw_val).split(",") if k.strip()]
+
+def get_keyword_rules(cfg) -> dict:
+    d = _safe_cfg_dict(cfg)
+    req_raw = d.get("release_include_terms") or d.get("required_keywords") or ""
+    blk_raw = d.get("release_exclude_terms") or d.get("blocked_keywords") or ""
+    pref_raw = d.get("preferred_keywords") or ""
+    pref_list = _split_csv_keywords(pref_raw)
+    if str(d.get("prefer_hevc_upgrades", "")).strip().lower() == "true":
+        for tag in ("hevc", "x265"):
+            if tag not in pref_list:
+                pref_list.append(tag)
+    try:
+        pref_weight = int(d.get("preferred_keyword_score", 50) or 50)
+    except (TypeError, ValueError):
+        pref_weight = 50
+    return {
+        "required_keywords": _split_csv_keywords(req_raw),
+        "blocked_keywords": _split_csv_keywords(blk_raw),
+        "preferred_keywords": pref_list,
+        "preferred_keyword_score": pref_weight,
+        "raw": {
+            "required_keywords": str(req_raw),
+            "blocked_keywords": str(blk_raw),
+            "preferred_keywords": ", ".join(pref_list) if pref_list else str(pref_raw),
+            "preferred_keyword_score": pref_weight,
+        },
+    }
+
+def get_hooks_config(cfg) -> dict:
+    d = _safe_cfg_dict(cfg)
+    tdarr_url = str(d.get("tdarr_url") or "").strip()
+    webhook_url = str(d.get("post_import_webhook_url") or "").strip()
+    tdarr_flag = d.get("post_import_auto_tdarr") or d.get("tdarr_post_import_scan") or ("true" if tdarr_url else "false")
+    tdarr_enabled = str(tdarr_flag).strip().lower() == "true"
+    webhook_enabled = str(d.get("post_import_webhook_enabled", "true" if webhook_url else "false")).strip().lower() == "true"
+    return {
+        "tdarr_url": tdarr_url,
+        "tdarr_post_import_scan": tdarr_enabled,
+        "post_import_webhook_url": webhook_url,
+        "post_import_webhook_enabled": webhook_enabled,
+    }
+
+async def trigger_post_import_hooks(item, dest_path: str, cfg, db: Session, event: str = "import") -> dict:
+    hooks = get_hooks_config(cfg)
+    payload = {
+        "event": event,
+        "item_id": getattr(item, "id", None),
+        "title": getattr(item, "title", ""),
+        "year": getattr(item, "year", None),
+        "media_type": getattr(item, "media_type", ""),
+        "quality_profile": getattr(item, "quality_profile", ""),
+        "file_path": str(dest_path),
+    }
+    results = {"tdarr": None, "webhook": None}
+
+    if hooks["tdarr_post_import_scan"] and hooks["tdarr_url"]:
+        base_tdarr = hooks["tdarr_url"].rstrip("/")
+        try:
+            async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
+                resp = await client.post(
+                    f"{base_tdarr}/api/v2/scan-files",
+                    json={"data": {"scanConfig": {"dbID": "", "arrayOrPath": [str(dest_path)], "mode": "scanFolderWatcher"}}},
+                )
+                results["tdarr"] = {"ok": resp.status_code in (200, 201, 204), "status_code": resp.status_code}
+                if results["tdarr"]["ok"]:
+                    record_history(db, "tdarr_hook", getattr(item, "title", ""), f"Queued Tdarr scan for {dest_path}", getattr(item, "id", None))
+        except Exception as exc:
+            results["tdarr"] = {"ok": False, "error": str(exc)}
+
+    if hooks["post_import_webhook_enabled"] and hooks["post_import_webhook_url"]:
+        try:
+            async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
+                resp = await client.post(hooks["post_import_webhook_url"], json=payload)
+                results["webhook"] = {"ok": 200 <= resp.status_code < 300, "status_code": resp.status_code}
+                if results["webhook"]["ok"]:
+                    record_history(db, "webhook_hook", getattr(item, "title", ""), f"Fired import webhook -> {hooks['post_import_webhook_url']}", getattr(item, "id", None))
+        except Exception as exc:
+            results["webhook"] = {"ok": False, "error": str(exc)}
+
+    return results
+
 def score_release(release: dict, cfg: dict, cf_score: int = 0) -> int:
     title = release.get("title", "").lower()
+    rules = get_keyword_rules(cfg)
     score = release.get("seeders", 0) + cf_score
-    preferred = [k.strip().lower() for k in cfg.get("preferred_keywords", "").split(",") if k.strip()]
-    for kw in preferred:
+    for kw in rules["preferred_keywords"]:
         if kw in title:
-            score += 50
+            score += rules["preferred_keyword_score"]
+    for kw in rules["required_keywords"]:
+        if kw in title:
+            score += 15
     return score
 
 async def search_prowlarr(query: str, media_type: str, quality: str, db: Session):
@@ -290,7 +385,10 @@ async def search_prowlarr(query: str, media_type: str, quality: str, db: Session
             continue
         if max_size_bytes > 0 and r.get("size", 0) > max_size_bytes:
             continue
+        req_kws = get_keyword_rules(cfg)["required_keywords"]
         if any(b in title_l for b in blocked):
+            continue
+        if req_kws and not all(rk in title_l for rk in req_kws):
             continue
         if not any(k in title_l for k in keywords):
             continue
@@ -690,6 +788,7 @@ async def check_downloads_and_import(db: Session):
             item.file_path = str(target_base)
             db.commit()
             record_history(db, "import", item.title, f"Imported to {target_base}", item.id)
+            await trigger_post_import_hooks(item, str(target_base), cfg, db, event="import")
             await send_notification(f"Imported: {item.title}", f"Saved to `{target_base}`", cfg)
             imported_any = True
 
