@@ -2137,23 +2137,54 @@ def reconcile_library_db_and_disk(db: Session, apply: bool = False) -> dict:
                 it.status = "wanted"
 
     if sync_episodes and tv_ids and apply:
+        import re as _re
+        _ep_re = _re.compile(r"(?:s(\d{1,2})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))", _re.IGNORECASE)
+        items_by_id = {it.id: it for it in items}
         eps_by_media = defaultdict(list)
         for ep in db.query(EpisodeItem).filter(EpisodeItem.media_item_id.in_(tv_ids)).all():
             eps_by_media[ep.media_item_id].append(ep)
         for mid, eps in eps_by_media.items():
+            show_obj = items_by_id.get(mid)
+            show_dir = Path((getattr(show_obj, "file_path", None) or "").strip()) if show_obj else None
+            found_on_disk = {}
+            if show_dir and str(show_dir) and show_dir.is_dir():
+                for _r, _, _files in os.walk(show_dir):
+                    for _fn in _files:
+                        _p = Path(_r) / _fn
+                        if _p.suffix.lower() not in video_exts or "sample" in _fn.lower():
+                            continue
+                        _m = _ep_re.search(_fn)
+                        if not _m:
+                            continue
+                        _s = int(_m.group(1) or _m.group(3))
+                        _e = int(_m.group(2) or _m.group(4))
+                        found_on_disk.setdefault((_s, _e), str(_p))
+
             for ep in eps:
                 ep_path = (getattr(ep, "file_path", None) or "").strip()
                 ep_exists = False
                 if ep_path:
+                    norm_ep = ep_path.replace("\\", "/")
+                    cand = Path(norm_ep)
+                    if not cand.is_absolute() and show_dir and str(show_dir):
+                        cand = show_dir / norm_ep
                     try:
-                        ep_exists = os.path.exists(ep_path)
+                        ep_exists = cand.exists() or os.path.exists(ep_path)
                     except Exception:
                         ep_exists = False
-                if getattr(ep, "on_disk", False) and not ep_exists:
-                    ep.on_disk = False
+                if not ep_exists:
+                    disk_match = found_on_disk.get((ep.season_number, ep.episode_number))
+                    if disk_match:
+                        ep_exists = True
+                        ep.file_path = disk_match
+
+                if (getattr(ep, "on_disk", False) or getattr(ep, "has_file", False)) and not ep_exists:
+                    if hasattr(ep, "on_disk"):
+                        ep.on_disk = False
                     ep.has_file = False
-                elif not getattr(ep, "on_disk", False) and ep_exists:
-                    ep.on_disk = True
+                elif ep_exists and (not getattr(ep, "on_disk", False) or not getattr(ep, "has_file", False)):
+                    if hasattr(ep, "on_disk"):
+                        ep.on_disk = True
                     ep.has_file = True
 
     def _has_video_bounded(root_dir: Path, max_entries: int = 80, max_depth: int = 3) -> bool:

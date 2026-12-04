@@ -834,9 +834,9 @@
                     </div>
                     <span class="text-slate-700">|</span>
                     <button type="button" data-cal-status="all" onclick="setCalStatusFilter('all')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-700 text-white font-semibold">Any Status</button>
-                    <button type="button" data-cal-status="missing" onclick="setCalStatusFilter('missing')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-amber-300 hover:bg-slate-700">⏳ Missing</button>
+                    <button type="button" data-cal-status="missing" onclick="setCalStatusFilter('missing')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-rose-300 hover:bg-slate-700">⏳ Missing</button>
                     <button type="button" data-cal-status="available" onclick="setCalStatusFilter('available')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-emerald-300 hover:bg-slate-700">✓ Grabbed</button>
-                    <button type="button" data-cal-status="upcoming" onclick="setCalStatusFilter('upcoming')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 hover:bg-slate-700">🗓️ Upcoming</button>
+                    <button type="button" data-cal-status="upcoming" onclick="setCalStatusFilter('upcoming')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-yellow-300 hover:bg-slate-700">🗓️ Upcoming</button>
                     <span class="mx-1 text-slate-700">|</span>
                     <button type="button" onclick="syncCalendarNow()"
                             class="bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white shadow">
@@ -845,19 +845,26 @@
                 </div>
             </div>
 
-            <!-- Compact Aired & Missing Strip -->
+            <!-- Collapsible Aired & Missing Strip -->
             {% set aired_missing = calendar_entries | selectattr('is_past_or_today') | rejectattr('has_file') | list %}
             {% if aired_missing %}
-            <div class="bg-amber-950/25 border border-amber-700/40 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                    <span class="font-bold text-amber-300">⚡ Aired &amp; Missing ({{ aired_missing|length }}):</span>
+            <div id="aired-missing-strip" class="bg-rose-950/25 border border-rose-700/45 rounded-xl px-4 py-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="font-bold text-rose-300">🚨 Aired &amp; Missing ({{ aired_missing|length }})</span>
+                    <button type="button" id="aired-missing-toggle-btn"
+                            onclick="(function(){const b=document.getElementById('aired-missing-body');const t=document.getElementById('aired-missing-toggle-label');if(!b)return;const hidden=b.classList.toggle('hidden');if(t)t.textContent=hidden?'Expand':'Collapse';})()"
+                            class="bg-slate-900/90 hover:bg-slate-800 border border-rose-700/40 text-rose-200 text-[11px] font-semibold px-2.5 py-1 rounded-lg transition">
+                        <span id="aired-missing-toggle-label">Collapse</span>
+                    </button>
+                </div>
+                <div id="aired-missing-body" class="flex flex-wrap items-center gap-2 text-xs">
                     {% for item in aired_missing %}
-                    <span data-cal-kind="{{ item.kind }}" class="cal-aired-pill inline-flex items-center gap-1.5 bg-slate-900 border border-amber-700/40 rounded-lg px-2.5 py-1">
-                        <a href="/media/{{ item.media_id }}" class="font-semibold text-slate-100 hover:text-indigo-300">{{ item.title }}</a>
-                        <span class="text-amber-300 font-mono text-[11px]">{{ item.subtitle.split(' • ')[0] }}</span>
+                    <span data-cal-kind="{{ item.kind }}" class="cal-aired-pill inline-flex items-center gap-1.5 bg-slate-900 border border-rose-700/45 rounded-lg px-2.5 py-1">
+                        <a href="/media/{{ item.media_id }}" class="font-semibold text-slate-100 hover:text-rose-300">{{ item.title }}</a>
+                        <span class="text-rose-300 font-mono text-[11px]">{{ item.subtitle.split(' • ')[0] }}</span>
                         {% if item.kind == 'tv' %}
                         <button type="button" onclick="huntCalendarEp({{ item.id }}, this)"
-                                class="ml-1 bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold px-2 py-0.5 rounded">
+                                class="ml-1 bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold px-2 py-0.5 rounded">
                             🔎 Hunt
                         </button>
                         {% endif %}
@@ -899,8 +906,8 @@
                                 <div data-cal-state="{{ pill_state }}"
                                      data-cal-kind="{{ entry.kind }}"
                                      class="cal-pill rounded-lg px-2.5 py-1.5 text-[11px] leading-snug border transition
-                                     {{ 'bg-purple-950/80 border-purple-500/50 text-purple-100' if is_movie else 'bg-sky-950/80 border-sky-500/45 text-sky-100' }}
-                                     {{ 'border-l-4 border-l-emerald-400' if entry.has_file else ('border-l-4 border-l-amber-400' if entry.is_past_or_today else '') }}">
+                                     {{ 'bg-rose-950/85 border-rose-500/60 text-rose-100' if pill_state == 'missing' else ('bg-yellow-950/75 border-yellow-500/55 text-yellow-100' if pill_state == 'upcoming' else ('bg-purple-950/80 border-purple-500/50 text-purple-100' if is_movie else 'bg-sky-950/80 border-sky-500/45 text-sky-100')) }}
+                                     {{ 'border-l-4 border-l-emerald-400' if entry.has_file else ('border-l-4 border-l-rose-500' if pill_state == 'missing' else 'border-l-4 border-l-yellow-400') }}">
                                     <div class="flex items-center justify-between gap-1 mb-0.5">
                                         <span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded {{ 'bg-purple-800/70 text-purple-200' if is_movie else 'bg-sky-800/70 text-sky-200' }}">
                                             {{ '🎬 Movie' if is_movie else '📺 TV' }}
@@ -908,13 +915,15 @@
                                         <div class="flex items-center gap-1">
                                             {% if entry.has_file %}
                                             <span title="Grabbed / On Disk" class="text-[10px] font-bold text-emerald-300 bg-emerald-950/90 border border-emerald-600/50 px-1.5 rounded">✓</span>
-                                            {% elif entry.is_past_or_today and not is_movie %}
+                                            {% elif pill_state == 'missing' and not is_movie %}
                                             <button type="button" onclick="huntCalendarEp({{ entry.id }}, this)" title="Hunt Episode Now"
-                                                    class="shrink-0 bg-amber-600 hover:bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded">
+                                                    class="shrink-0 bg-rose-600 hover:bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded">
                                                 Hunt
                                             </button>
-                                            {% elif entry.is_past_or_today %}
-                                            <span title="Missing" class="text-[10px] font-bold text-amber-300">⏳</span>
+                                            {% elif pill_state == 'missing' %}
+                                            <span title="Missing" class="text-[10px] font-bold text-rose-300">⏳</span>
+                                            {% elif pill_state == 'upcoming' %}
+                                            <span title="Upcoming" class="text-[10px] font-bold text-yellow-300">🕒</span>
                                             {% endif %}
                                         </div>
                                     </div>
