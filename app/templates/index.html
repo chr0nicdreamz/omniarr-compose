@@ -2248,7 +2248,7 @@ async function toggleAutomationSetting(key, enabled) {
             if (mountsEl) {
                 const mounts = data.mounts || [];
                 mountsEl.innerHTML = mounts.length ? mounts.map(m => `
-                    <button type="button" onclick="loadFilesystemPath(${JSON.stringify(m.path)})"
+                    <button type="button" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(m.path)}'))"
                             class="text-left bg-slate-950 hover:bg-slate-800/80 border border-slate-800 rounded-xl p-2.5 transition">
                         <div class="font-mono text-indigo-300 truncate">${m.path}</div>
                         <div class="text-[11px] text-slate-400 mt-0.5">${m.free_gb ?? "?"} GB free / ${m.total_gb ?? "?"} GB (${m.fstype || "fs"})</div>
