@@ -2165,7 +2165,7 @@ async function toggleAutomationSetting(key, enabled) {
                         <div class="font-mono text-slate-200 truncate">${d.path}</div>
                         <div class="text-[11px] text-slate-400">Mount: ${d.mount} • ${d.free_gb ?? "?"} GB free</div>
                     </div>
-                    <button type="button" onclick="selectFbPath(${JSON.stringify(d.path)})"
+                    <button type="button" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-[11px] text-indigo-300 shrink-0">
                         Select
                     </button>
@@ -2174,11 +2174,11 @@ async function toggleAutomationSetting(key, enabled) {
         } else {
             dirsEl.innerHTML = filtered.map(d => `
                 <div class="flex items-center justify-between px-3 py-2 hover:bg-slate-800/50 gap-2">
-                    <button type="button" onclick="loadFilesystemPath(${JSON.stringify(d.path)})"
+                    <button type="button" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="font-mono text-slate-200 hover:text-indigo-300 text-left truncate flex-1">
                         📁 ${d.name}
                     </button>
-                    <button type="button" onclick="selectFbPath(${JSON.stringify(d.path)})"
+                    <button type="button" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-[11px] text-indigo-300 shrink-0">
                         Select
                     </button>
