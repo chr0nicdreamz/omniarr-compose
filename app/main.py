@@ -1697,21 +1697,27 @@ def browse_filesystem(path: str = ""):
 
 @app.post("/settings/roots/add")
 async def add_root_folder(media_type: str = Form(...), path: str = Form(...), create_dir: str = Form("false"), db: Session = Depends(get_db)):
-    clean_path = path.strip()
-    if not clean_path or media_type not in ("movie", "tv", "music"):
+    if media_type not in ("movie", "tv", "music"):
         return RedirectResponse(url="/?tab=media&msg=Invalid+root+folder+path", status_code=303)
-    p_obj = Path(clean_path)
-    if create_dir == "true" and not p_obj.exists():
-        try:
-            p_obj.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            return RedirectResponse(url=f"/?tab=media&msg=Failed+to+create+directory:+{str(e).replace(' ', '+')}", status_code=303)
+    raw_paths = [p.strip() for p in path.split(",") if p.strip()]
+    if not raw_paths:
+        return RedirectResponse(url="/?tab=media&msg=Invalid+root+folder+path", status_code=303)
     roots_map = get_media_roots(db)
     current = [str(p) for p in roots_map.get(media_type, [])]
-    if clean_path not in current:
-        current.append(clean_path)
+    added = 0
+    for clean_path in raw_paths:
+        p_obj = Path(clean_path)
+        if create_dir == "true" and not p_obj.exists():
+            try:
+                p_obj.mkdir(parents=True, exist_ok=True)
+            except Exception as e:
+                return RedirectResponse(url=f"/?tab=media&msg=Failed+to+create+directory:+{str(e).replace(' ', '+')}", status_code=303)
+        if clean_path not in current:
+            current.append(clean_path)
+            added += 1
     save_settings(db, {f"{media_type}_roots": ",".join(current)})
-    return RedirectResponse(url="/?tab=media&msg=Root+folder+added", status_code=303)
+    msg = "Root+folders+added" if len(raw_paths) > 1 or added > 1 else "Root+folder+added"
+    return RedirectResponse(url=f"/?tab=media&msg={msg}", status_code=303)
 
 @app.post("/settings/roots/delete")
 async def delete_root_folder(media_type: str = Form(...), path: str = Form(...), db: Session = Depends(get_db)):
