@@ -2121,7 +2121,7 @@ async function toggleAutomationSetting(key, enabled) {
                 </div>
             </div>
             <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-800 bg-slate-950/50">
-                <input type="text" id="fb-selected-path" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-100" placeholder="/mnt/...">
+                <input type="text" id="fb-selected-path" onkeydown="if(event.key==='Enter'){event.preventDefault();loadFilesystemPath(this.value.trim());}" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-100" placeholder="/mnt/... (press Enter to open path)">
                 <button type="button" onclick="closeFolderBrowser()" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-lg text-xs text-slate-300">Cancel</button>
                 <button type="button" onclick="useSelectedFolder()" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 rounded-lg text-xs font-semibold text-white">Use Folder</button>
             </div>
@@ -2229,6 +2229,8 @@ async function toggleAutomationSetting(key, enabled) {
     }
 
     async function loadFilesystemPath(targetPath = "") {
+        const filterEl = document.getElementById("fb-filter-input");
+        if (filterEl && filterEl.value) filterEl.value = "";
         selectFbPath(targetPath);
         const mountsEl = document.getElementById("fb-mounts");
         const dirsEl = document.getElementById("fb-dirs");
