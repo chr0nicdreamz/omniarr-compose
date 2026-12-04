@@ -2097,6 +2097,9 @@ def _probe_video_file(fpath: Path, allow_ffprobe: bool = True) -> dict:
 
 
 def reconcile_library_db_and_disk(db: Session, apply: bool = False) -> dict:
+    from collections import defaultdict
+    import os
+
     cfg = get_settings(db)
     mark_missing_wanted = (cfg.get("reconcile_mark_missing_wanted") or "true").lower() == "true"
     sync_episodes = (cfg.get("reconcile_sync_episodes") or "true").lower() == "true"
@@ -2106,97 +2109,124 @@ def reconcile_library_db_and_disk(db: Session, apply: bool = False) -> dict:
     items = db.query(MediaItem).all()
     missing_items = []
     tracked_roots = set()
-    tracked_files = set()
 
+    tv_ids = []
     for it in items:
+        if (it.media_type or "").lower() == "tv":
+            tv_ids.append(it.id)
         fp = (it.file_path or "").strip()
-        if fp:
-            p = Path(fp)
-            try:
-                tracked_roots.add(str(p.resolve()))
-            except Exception:
-                tracked_roots.add(str(p))
-            exists = False
-            try:
-                exists = p.exists()
-            except Exception:
-                exists = False
-            if exists:
-                try:
-                    if p.is_file():
-                        tracked_files.add(str(p.resolve()))
-                    else:
-                        for f in p.rglob("*"):
-                            if f.is_file() and f.suffix.lower() in video_exts and "sample" not in f.name.lower():
-                                tracked_files.add(str(f.resolve()))
-                except Exception:
-                    pass
-            elif it.status == "available":
-                missing_items.append({"id": it.id, "title": it.title, "media_type": it.media_type, "file_path": fp})
-                if apply and mark_missing_wanted:
-                    it.status = "wanted"
+        if not fp:
+            continue
+        p = Path(fp)
+        try:
+            pres = str(p.resolve())
+        except Exception:
+            pres = str(p)
+        tracked_roots.add(pres)
+        tracked_roots.add(str(p))
 
-        if sync_episodes and (it.media_type or "").lower() == "tv":
-            eps = db.query(EpisodeItem).filter_by(media_item_id=it.id).all()
+        exists = False
+        try:
+            exists = os.path.exists(pres) or os.path.exists(fp)
+        except Exception:
+            exists = False
+
+        if not exists and it.status == "available":
+            missing_items.append({"id": it.id, "title": it.title, "media_type": it.media_type, "file_path": fp})
+            if apply and mark_missing_wanted:
+                it.status = "wanted"
+
+    if sync_episodes and tv_ids and apply:
+        eps_by_media = defaultdict(list)
+        for ep in db.query(EpisodeItem).filter(EpisodeItem.media_item_id.in_(tv_ids)).all():
+            eps_by_media[ep.media_item_id].append(ep)
+        for mid, eps in eps_by_media.items():
             for ep in eps:
                 ep_path = (getattr(ep, "file_path", None) or "").strip()
                 ep_exists = False
                 if ep_path:
                     try:
-                        ep_exists = Path(ep_path).exists()
+                        ep_exists = os.path.exists(ep_path)
                     except Exception:
                         ep_exists = False
                 if getattr(ep, "on_disk", False) and not ep_exists:
-                    if apply:
-                        ep.on_disk = False
-                        ep.has_file = False
+                    ep.on_disk = False
+                    ep.has_file = False
                 elif not getattr(ep, "on_disk", False) and ep_exists:
-                    if apply:
-                        ep.on_disk = True
-                        ep.has_file = True
+                    ep.on_disk = True
+                    ep.has_file = True
+
+    def _has_video_bounded(root_dir: Path, max_entries: int = 80, max_depth: int = 3) -> bool:
+        checked = 0
+        stack = [(root_dir, 0)]
+        while stack and checked < max_entries:
+            cur, depth = stack.pop()
+            if depth > max_depth:
+                continue
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        checked += 1
+                        if checked > max_entries:
+                            return False
+                        name_l = entry.name.lower()
+                        if name_l.startswith("."):
+                            continue
+                        try:
+                            if entry.is_file(follow_symlinks=False):
+                                if Path(name_l).suffix in video_exts and "sample" not in name_l:
+                                    return True
+                            elif entry.is_dir(follow_symlinks=False) and depth < max_depth:
+                                stack.append((Path(entry.path), depth + 1))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return False
 
     untracked_folders = []
     roots_map = get_media_roots(db)
     for m_type, rlist in roots_map.items():
         for r in rlist:
-            if not r.exists():
-                continue
             try:
-                for child in sorted(r.iterdir(), key=lambda x: x.name.lower()):
-                    if not child.is_dir() or child.name.startswith("."):
-                        continue
-                    try:
-                        cres = str(child.resolve())
-                    except Exception:
-                        cres = str(child)
-                    if cres in tracked_roots:
-                        continue
-                    has_video = False
-                    checked = 0
-                    for f in child.rglob("*"):
-                        checked += 1
-                        if checked > 250:
-                            break
-                        if f.is_file() and f.suffix.lower() in video_exts and "sample" not in f.name.lower():
-                            has_video = True
-                            break
-                    if has_video:
-                        untracked_folders.append({"media_type": m_type, "title": child.name, "path": cres})
-                        if apply and import_untracked:
-                            existing_item = db.query(MediaItem).filter(MediaItem.file_path == cres).first()
-                            if not existing_item:
-                                db.add(MediaItem(
-                                    title=child.name,
-                                    media_type=m_type,
-                                    quality_profile=cfg.get(f"default_{m_type}_quality", "1080p"),
-                                    root_folder=str(r),
-                                    file_path=cres,
-                                    status="available",
-                                    monitored=True,
-                                ))
-                                tracked_roots.add(cres)
-            except Exception:
+                if not r.exists() or not r.is_dir():
+                    continue
+                with os.scandir(r) as dir_it:
+                    children = sorted(
+                        [e for e in dir_it if not e.name.startswith(".")],
+                        key=lambda x: x.name.lower(),
+                    )
+            except OSError:
                 continue
+
+            for child in children:
+                try:
+                    if not child.is_dir(follow_symlinks=True):
+                        continue
+                except OSError:
+                    continue
+                child_path = Path(child.path)
+                try:
+                    cres = str(child_path.resolve())
+                except Exception:
+                    cres = str(child_path)
+                if cres in tracked_roots or str(child_path) in tracked_roots:
+                    continue
+                if _has_video_bounded(child_path):
+                    untracked_folders.append({"media_type": m_type, "title": child.name, "path": cres})
+                    if apply and import_untracked:
+                        existing_item = db.query(MediaItem).filter(MediaItem.file_path == cres).first()
+                        if not existing_item:
+                            db.add(MediaItem(
+                                title=child.name,
+                                media_type=m_type,
+                                quality_profile=cfg.get(f"default_{m_type}_quality", "1080p"),
+                                root_folder=str(r),
+                                file_path=cres,
+                                status="available",
+                                monitored=True,
+                            ))
+                            tracked_roots.add(cres)
 
     if apply:
         try:
@@ -2216,7 +2246,6 @@ def reconcile_library_db_and_disk(db: Session, apply: bool = False) -> dict:
             "import_untracked": import_untracked,
         },
     }
-
 
 def run_library_health_audit(db: Session) -> dict:
     cfg = get_settings(db)
