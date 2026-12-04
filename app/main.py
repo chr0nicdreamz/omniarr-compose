@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from .database import engine, Base, get_db, SessionLocal
-from .models import MediaItem, EpisodeItem, IndexerConfig, BlacklistedRelease, HistoryEvent, QualityProfile, CustomFormat
+from .models import MediaItem, EpisodeItem, AppSetting, IndexerConfig, BlacklistedRelease, HistoryEvent, QualityProfile, CustomFormat
 from .services import (
     sync_calendar_schedules,
     hunt_aired_calendar_items,
@@ -2662,3 +2662,58 @@ async def api_search_wanted_cutoff(limit: int = 3, db: Session = Depends(get_db)
     if grabbed:
         db.commit()
     return {"ok": True, "searched": searched, "grabbed": grabbed}
+
+
+# --- Fix Match Endpoints ---
+from pydantic import BaseModel as _FMBaseModel
+from typing import Optional as _FMOptional
+from app.services import apply_fix_match as _apply_fix_match, find_folder_candidates as _find_folder_candidates
+
+
+class FixMatchPayload(_FMBaseModel):
+    title: _FMOptional[str] = None
+    year: _FMOptional[int] = None
+    tmdb_id: _FMOptional[int] = None
+    tvdb_id: _FMOptional[int] = None
+    root_folder: _FMOptional[str] = None
+    file_path: _FMOptional[str] = None
+    rescan_disk: bool = True
+
+
+@app.get("/api/media/{media_id}/match-candidates")
+def get_match_candidates(media_id: int, q: str = "", db: Session = Depends(get_db)):
+    item = db.query(MediaItem).filter(MediaItem.id == media_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+    return {
+        "item": {
+            "id": item.id,
+            "media_type": item.media_type,
+            "title": item.title,
+            "year": item.year,
+            "tmdb_id": getattr(item, "tmdb_id", None),
+            "tvdb_id": getattr(item, "tvdb_id", None),
+            "root_folder": item.root_folder,
+            "file_path": item.file_path,
+        },
+        "candidates": _find_folder_candidates(db, item, q),
+    }
+
+
+@app.post("/api/media/{media_id}/fix-match")
+def post_fix_match(media_id: int, payload: FixMatchPayload, db: Session = Depends(get_db)):
+    try:
+        result = _apply_fix_match(
+            db,
+            media_id,
+            title=payload.title,
+            year=payload.year,
+            tmdb_id=payload.tmdb_id,
+            tvdb_id=payload.tvdb_id,
+            root_folder=payload.root_folder,
+            file_path=payload.file_path,
+            rescan_disk=payload.rescan_disk,
+        )
+        return {"ok": True, "result": result}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

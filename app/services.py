@@ -1,3 +1,4 @@
+from app import models
 import os
 import json
 import shutil
@@ -2799,3 +2800,147 @@ def import_scanned_media(items: list[dict], quality_profile: str, db: Session) -
         ))
     db.commit()
     return {"new": imported_new, "linked": linked_existing, "episodes": imported_eps}
+
+
+# --- Fix Match Helpers ---
+import os as _fm_os
+import re as _fm_re
+from pathlib import Path as _fm_Path
+from typing import Any as _fm_Any, Dict as _fm_Dict, List as _fm_List, Optional as _fm_Optional
+
+_FM_VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".m2ts", ".ts"}
+_FM_EP_RE = _fm_re.compile(r"(?:s(\d{1,2})\s*e(\d{1,3})|(\d{1,2})x(\d{1,3}))", _fm_re.IGNORECASE)
+
+
+def _fm_norm_key(val: str) -> str:
+    return "".join(ch for ch in (val or "").lower() if ch.isalnum())
+
+
+def find_folder_candidates(db, media_item, query: str = "") -> _fm_List[_fm_Dict[str, str]]:
+    """Search configured movie_roots or tv_roots for directories matching the item or search query."""
+    setting_key = "tv_roots" if (media_item.media_type or "").lower() == "tv" else "movie_roots"
+    row = db.query(AppSetting).filter(AppSetting.key == setting_key).first()
+    roots = [r.strip().rstrip("/") for r in (row.value if row and row.value else "").split(",") if r.strip()]
+
+    needle = _fm_norm_key(query or media_item.title or "")
+    hits: _fm_List[_fm_Dict[str, str]] = []
+    seen = set()
+
+    for root in roots:
+        if not _fm_os.path.isdir(root):
+            continue
+        try:
+            for entry in _fm_os.scandir(root):
+                if not entry.is_dir():
+                    continue
+                if needle and needle not in _fm_norm_key(entry.name) and _fm_norm_key(entry.name) not in needle:
+                    continue
+                if entry.path not in seen:
+                    seen.add(entry.path)
+                    hits.append({"file_path": entry.path, "root_folder": root, "folder_name": entry.name})
+        except OSError:
+            continue
+
+    return sorted(hits, key=lambda x: x["folder_name"].lower())[:50]
+
+
+def apply_fix_match(
+    db,
+    media_id: int,
+    *,
+    title: _fm_Optional[str] = None,
+    year: _fm_Optional[int] = None,
+    tmdb_id: _fm_Optional[int] = None,
+    tvdb_id: _fm_Optional[int] = None,
+    root_folder: _fm_Optional[str] = None,
+    file_path: _fm_Optional[str] = None,
+    rescan_disk: bool = True,
+) -> _fm_Dict[str, _fm_Any]:
+    """Update match metadata/paths for a single movie or TV show and re-link files on disk."""
+    item = db.query(MediaItem).filter(MediaItem.id == media_id).first()
+    if not item:
+        raise ValueError(f"Media item {media_id} not found")
+
+    if title is not None and title.strip():
+        item.title = title.strip()
+    if year is not None:
+        item.year = year
+    if tmdb_id is not None:
+        if hasattr(item, "tmdb_id"):
+            item.tmdb_id = tmdb_id
+    if tvdb_id is not None and hasattr(item, "tvdb_id"):
+        item.tvdb_id = tvdb_id
+
+    clean_fp = (file_path or "").strip().rstrip("/")
+    clean_root = (root_folder or "").strip().rstrip("/")
+
+    if clean_fp:
+        item.file_path = clean_fp
+    if clean_root:
+        item.root_folder = clean_root
+    elif clean_fp:
+        setting_key = "tv_roots" if (item.media_type or "").lower() == "tv" else "movie_roots"
+        row = db.query(AppSetting).filter(AppSetting.key == setting_key).first()
+        roots = sorted(
+            [r.strip().rstrip("/") for r in (row.value if row and row.value else "").split(",") if r.strip()],
+            key=len,
+            reverse=True,
+        )
+        matched_root = next((r for r in roots if clean_fp == r or clean_fp.startswith(r + "/")), None)
+        if matched_root:
+            item.root_folder = matched_root
+
+    linked_episodes = 0
+    found_movie_file = None
+
+    if rescan_disk and item.file_path and _fm_os.path.exists(item.file_path):
+        mtype = (item.media_type or "").lower()
+        if mtype == "tv" and _fm_os.path.isdir(item.file_path):
+            found_eps: _fm_Dict[tuple, str] = {}
+            for r_walk, _, files in _fm_os.walk(item.file_path):
+                for fn in files:
+                    p = _fm_Path(r_walk) / fn
+                    if p.suffix.lower() in _FM_VIDEO_EXTS and "sample" not in fn.lower():
+                        m = _FM_EP_RE.search(fn)
+                        if m:
+                            s_num = int(m.group(1) or m.group(3))
+                            e_num = int(m.group(2) or m.group(4))
+                            found_eps.setdefault((s_num, e_num), str(p))
+
+            eps = db.query(EpisodeItem).filter(EpisodeItem.media_item_id == item.id).all()
+            for ep in eps:
+                matched_file = found_eps.get((ep.season_number, ep.episode_number))
+                if matched_file:
+                    ep.has_file = True
+                    ep.file_path = matched_file
+                    linked_episodes += 1
+            if linked_episodes > 0:
+                item.status = "available"
+        else:
+            candidates: _fm_List[_fm_Path] = []
+            if _fm_os.path.isfile(item.file_path) and _fm_Path(item.file_path).suffix.lower() in _FM_VIDEO_EXTS:
+                candidates.append(_fm_Path(item.file_path))
+            elif _fm_os.path.isdir(item.file_path):
+                for r_walk, _, files in _fm_os.walk(item.file_path):
+                    for fn in files:
+                        p = _fm_Path(r_walk) / fn
+                        if p.suffix.lower() in _FM_VIDEO_EXTS and "sample" not in fn.lower():
+                            candidates.append(p)
+            if candidates:
+                best = max(candidates, key=lambda p: p.stat().st_size)
+                found_movie_file = str(best)
+                item.status = "available"
+
+    db.commit()
+    db.refresh(item)
+    return {
+        "id": item.id,
+        "title": item.title,
+        "year": item.year,
+        "tmdb_id": getattr(item, "tmdb_id", None),
+        "root_folder": item.root_folder,
+        "file_path": item.file_path,
+        "status": item.status,
+        "linked_episodes": linked_episodes,
+        "found_movie_file": found_movie_file,
+    }

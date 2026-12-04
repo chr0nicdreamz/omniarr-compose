@@ -2595,5 +2595,138 @@ window.omniSearchCutoffUpgrades = async function() {
 };
 </script>
 
+
+<!-- Fix Match Modal -->
+<div id="fixMatchModal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(5,8,18,0.78); z-index:9999; align-items:center; justify-content:center;">
+  <div style="background:#11172a; border:1px solid #26314f; border-radius:12px; width:min(640px, 94vw); padding:20px; color:#e5e9f5; box-shadow:0 20px 50px rgba(0,0,0,0.5);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+      <h3 style="margin:0; font-size:1.1rem;">Fix Match &amp; Library Path</h3>
+      <button type="button" onclick="closeFixMatchModal()" style="background:none; border:none; color:#9aa6c7; font-size:1.25rem; cursor:pointer;">&times;</button>
+    </div>
+
+    <input type="hidden" id="fmMediaId" />
+
+    <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin-bottom:12px;">
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Title</label>
+        <input id="fmTitle" type="text" style="width:100%; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+      </div>
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Year</label>
+        <input id="fmYear" type="number" style="width:100%; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+      </div>
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">TMDB ID</label>
+        <input id="fmTmdbId" type="number" style="width:100%; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+      </div>
+    </div>
+
+    <div style="margin-bottom:12px;">
+      <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Search Configured Drive Roots for Matching Folder</label>
+      <div style="display:flex; gap:8px;">
+        <input id="fmFolderSearch" type="text" placeholder="Type title to scan /mnt/plex_* roots..." style="flex:1; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+        <button type="button" onclick="searchFixMatchFolders()" style="padding:8px 14px; border-radius:6px; border:1px solid #364775; background:#1c2642; color:#fff; cursor:pointer;">Scan Roots</button>
+      </div>
+      <div id="fmCandidateList" style="margin-top:8px; max-height:140px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:14px;">
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Root Folder</label>
+        <input id="fmRootFolder" type="text" placeholder="/mnt/plex_h/TV" style="width:100%; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+      </div>
+      <div>
+        <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Library Folder / File Path</label>
+        <input id="fmFilePath" type="text" placeholder="/mnt/plex_h/TV/Trinity (2026)" style="width:100%; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
+      </div>
+    </div>
+
+    <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; color:#c8d1ea; margin-bottom:16px; cursor:pointer;">
+      <input id="fmRescanDisk" type="checkbox" checked />
+      Re-scan directory on disk and mark matching video/episode files available
+    </label>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button type="button" onclick="closeFixMatchModal()" style="padding:8px 14px; border-radius:6px; border:1px solid #2a3659; background:transparent; color:#9aa6c7; cursor:pointer;">Cancel</button>
+      <button type="button" onclick="submitFixMatch()" style="padding:8px 16px; border-radius:6px; border:none; background:#4f6df5; color:#fff; font-weight:600; cursor:pointer;">Save &amp; Re-Scan Disk</button>
+    </div>
+  </div>
+</div>
+
+<script>
+async function openFixMatchModal(mediaId) {
+  document.getElementById('fmMediaId').value = mediaId;
+  document.getElementById('fmCandidateList').innerHTML = '<div style="font-size:0.8rem; color:#8b97b8;">Scanning configured roots...</div>';
+  document.getElementById('fixMatchModal').style.display = 'flex';
+
+  const res = await fetch(`/api/media/${mediaId}/match-candidates`);
+  const data = await res.json();
+  const item = data.item || {};
+  document.getElementById('fmTitle').value = item.title || '';
+  document.getElementById('fmYear').value = item.year || '';
+  document.getElementById('fmTmdbId').value = item.tmdb_id || '';
+  document.getElementById('fmRootFolder').value = item.root_folder || '';
+  document.getElementById('fmFilePath').value = item.file_path || '';
+  document.getElementById('fmFolderSearch').value = item.title || '';
+  renderFixMatchCandidates(data.candidates || []);
+}
+
+function closeFixMatchModal() {
+  document.getElementById('fixMatchModal').style.display = 'none';
+}
+
+async function searchFixMatchFolders() {
+  const mediaId = document.getElementById('fmMediaId').value;
+  const q = encodeURIComponent(document.getElementById('fmFolderSearch').value || '');
+  const res = await fetch(`/api/media/${mediaId}/match-candidates?q=${q}`);
+  const data = await res.json();
+  renderFixMatchCandidates(data.candidates || []);
+}
+
+function renderFixMatchCandidates(candidates) {
+  const box = document.getElementById('fmCandidateList');
+  if (!candidates.length) {
+    box.innerHTML = '<div style="font-size:0.8rem; color:#8b97b8;">No matching folders found across configured roots.</div>';
+    return;
+  }
+  box.innerHTML = candidates.map(c => `
+    <button type="button"
+      onclick="selectFixMatchCandidate('${c.file_path.replace(/'/g, "\\'")}', '${c.root_folder.replace(/'/g, "\\'")}')"
+      style="text-align:left; padding:7px 10px; border-radius:6px; border:1px solid #26314f; background:#0b1020; color:#dbe3f7; cursor:pointer; font-size:0.82rem;">
+      <strong>${c.folder_name}</strong> <span style="color:#7e8cb0;">(${c.file_path})</span>
+    </button>
+  `).join('');
+}
+
+function selectFixMatchCandidate(filePath, rootFolder) {
+  document.getElementById('fmFilePath').value = filePath;
+  document.getElementById('fmRootFolder').value = rootFolder;
+}
+
+async function submitFixMatch() {
+  const mediaId = document.getElementById('fmMediaId').value;
+  const payload = {
+    title: document.getElementById('fmTitle').value,
+    year: document.getElementById('fmYear').value ? parseInt(document.getElementById('fmYear').value, 10) : null,
+    tmdb_id: document.getElementById('fmTmdbId').value ? parseInt(document.getElementById('fmTmdbId').value, 10) : null,
+    root_folder: document.getElementById('fmRootFolder').value,
+    file_path: document.getElementById('fmFilePath').value,
+    rescan_disk: document.getElementById('fmRescanDisk').checked,
+  };
+  const res = await fetch(`/api/media/${mediaId}/fix-match`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    closeFixMatchModal();
+    window.location.reload();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    alert('Fix Match failed: ' + (err.detail || res.statusText));
+  }
+}
+</script>
+
 </body>
 </html>
