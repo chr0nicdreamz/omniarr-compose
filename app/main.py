@@ -2294,7 +2294,7 @@ async def api_toggle_season_monitor(
         event_type="monitor",
         media_item_id=item.id,
         title=f"{item.title} S{s_num:02d}",
-        detail=f"Season {s_num} marked as {"monitored" if payload.monitored else "unmonitored"}.",
+        detail=f"Season {s_num} marked as {'monitored' if payload.monitored else 'unmonitored'}.",
     ))
     db.commit()
     db.refresh(item)
