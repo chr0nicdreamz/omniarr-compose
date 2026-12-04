@@ -234,6 +234,33 @@ async def api_rematch_all_posters():
     _asyncio.create_task(_bg_sync_all_posters(rematch_all=True))
     return {"ok": True}
 
+@app.get("/api/poster-proxy")
+async def api_poster_proxy(url: str = "", db: Session = Depends(get_db)):
+    from urllib.parse import urlparse
+    from fastapi.responses import Response
+    raw_url = (url or "").strip()
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Invalid or missing poster URL")
+    cfg = get_settings(db)
+    headers = {"User-Agent": "OmniArr/1.0"}
+    plex_token = (cfg.get("plex_token") or "").strip()
+    if plex_token and "X-Plex-Token=" not in raw_url:
+        sep = "&" if "?" in raw_url else "?"
+        raw_url = f"{raw_url}{sep}X-Plex-Token={plex_token}"
+    try:
+        async with httpx.AsyncClient(verify=False, follow_redirects=True, timeout=10.0) as client:
+            resp = await client.get(raw_url, headers=headers)
+            resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail=f"Upstream poster error: {exc.response.status_code}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Poster fetch failed: {exc}")
+    ctype = (resp.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+    if not ctype.startswith("image/"):
+        ctype = "image/jpeg"
+    return Response(content=resp.content, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+
 @app.get("/api/media/{item_id}/kometa-poster")
 def api_serve_kometa_poster(item_id: int, db: Session = Depends(get_db)):
     item = db.query(MediaItem).filter(MediaItem.id == item_id).first()
