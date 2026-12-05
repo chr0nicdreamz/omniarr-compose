@@ -2944,3 +2944,275 @@ def apply_fix_match(
         "linked_episodes": linked_episodes,
         "found_movie_file": found_movie_file,
     }
+
+
+from datetime import date as _pr_date
+from pathlib import Path as _pr_Path
+import sqlite3 as _pr_sqlite3
+import subprocess as _pr_subprocess
+try:
+    from PIL import Image as _pr_Image, ImageDraw as _pr_ImageDraw, ImageFont as _pr_ImageFont
+except ImportError:
+    _pr_Image = _pr_ImageDraw = _pr_ImageFont = None
+
+PREROLL_DB_PATH = _pr_Path("/app/config/omniarr.db")
+PREROLL_MEDIA_DIR = _pr_Path("/mnt/plex_e/Prerolls")
+
+
+def _pr_connect() -> _pr_sqlite3.Connection:
+    PREROLL_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = _pr_sqlite3.connect(PREROLL_DB_PATH)
+    conn.row_factory = _pr_sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS preroll_schedules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            file_paths TEXT NOT NULL,
+            schedule_type TEXT NOT NULL DEFAULT 'default',
+            start_date TEXT,
+            end_date TEXT,
+            month_day INTEGER,
+            priority INTEGER NOT NULL DEFAULT 100,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_preroll_schedules_enabled_priority
+            ON preroll_schedules (enabled, priority DESC, id ASC)
+        """
+    )
+    return conn
+
+
+def list_preroll_schedules() -> list[dict]:
+    with _pr_connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM preroll_schedules ORDER BY priority DESC, id ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def upsert_preroll_schedule(payload: dict) -> dict:
+    sched_id = payload.get("id")
+    name = str(payload.get("name") or "").strip()
+    file_paths = str(payload.get("file_paths") or "").strip()
+    schedule_type = str(payload.get("schedule_type") or "default").strip()
+    start_date = payload.get("start_date") or None
+    end_date = payload.get("end_date") or None
+    month_day = payload.get("month_day")
+    priority = int(payload.get("priority") if payload.get("priority") is not None else 100)
+    enabled = 1 if payload.get("enabled", True) else 0
+
+    with _pr_connect() as conn:
+        if sched_id:
+            conn.execute(
+                """
+                UPDATE preroll_schedules
+                SET name=?, file_paths=?, schedule_type=?, start_date=?, end_date=?,
+                    month_day=?, priority=?, enabled=?, updated_at=datetime('now')
+                WHERE id=?
+                """,
+                (name, file_paths, schedule_type, start_date, end_date, month_day, priority, enabled, int(sched_id)),
+            )
+            row_id = int(sched_id)
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO preroll_schedules
+                    (name, file_paths, schedule_type, start_date, end_date, month_day, priority, enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (name, file_paths, schedule_type, start_date, end_date, month_day, priority, enabled),
+            )
+            row_id = int(cur.lastrowid)
+        conn.commit()
+        row = conn.execute("SELECT * FROM preroll_schedules WHERE id=?", (row_id,)).fetchone()
+        return dict(row)
+
+
+def delete_preroll_schedule(schedule_id: int) -> bool:
+    with _pr_connect() as conn:
+        cur = conn.execute("DELETE FROM preroll_schedules WHERE id=?", (int(schedule_id),))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def resolve_active_prerolls(target_date: str | None = None) -> dict:
+    today = _pr_date.fromisoformat(target_date) if target_date else _pr_date.today()
+    iso_today = today.isoformat()
+    matched_paths: list[str] = []
+    seen: set[str] = set()
+
+    for r in list_preroll_schedules():
+        if not r.get("enabled"):
+            continue
+        stype = r.get("schedule_type") or "default"
+        active = False
+        if stype == "always":
+            active = True
+        elif stype == "date_range" and r.get("start_date") and r.get("end_date"):
+            active = r["start_date"] <= iso_today <= r["end_date"]
+        elif stype == "monthly" and r.get("month_day"):
+            active = today.day == int(r["month_day"])
+        elif stype == "default" and not matched_paths:
+            active = True
+
+        if active:
+            for p in str(r.get("file_paths") or "").split(";"):
+                clean = p.strip()
+                if clean and clean not in seen:
+                    seen.add(clean)
+                    matched_paths.append(clean)
+
+    return {
+        "date": iso_today,
+        "paths": matched_paths,
+        "plex_preroll_string": ";".join(matched_paths),
+    }
+
+
+def _hex_to_rgb(hex_val: str, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    try:
+        s = (hex_val or "").strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(c * 2 for c in s)
+        if len(s) == 6:
+            return tuple(int(s[i:i+2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+    except Exception:
+        pass
+    return fallback
+
+
+def _render_generic_background(
+    width: int,
+    height: int,
+    bg_style: str,
+    bg_color: str,
+    accent_color: str,
+    bg_image_path: str | None = None,
+):
+    base_rgb = _hex_to_rgb(bg_color, (13, 19, 38))
+    accent_rgb = _hex_to_rgb(accent_color, (79, 109, 245))
+
+    if bg_image_path:
+        img_file = _pr_Path(bg_image_path.strip())
+        if img_file.is_file():
+            loaded = _pr_Image.open(img_file).convert("RGB")
+            return loaded.resize((width, height), _pr_Image.Resampling.LANCZOS)
+
+    style = (bg_style or "solid").strip().lower()
+    if style == "gradient":
+        img = _pr_Image.new("RGB", (width, height), base_rgb)
+        draw = _pr_ImageDraw.Draw(img)
+        for y in range(height):
+            t = y / max(1, height - 1)
+            r = int(base_rgb[0] * (1 - t) + accent_rgb[0] * 0.35 * t)
+            g = int(base_rgb[1] * (1 - t) + accent_rgb[1] * 0.35 * t)
+            b = int(base_rgb[2] * (1 - t) + accent_rgb[2] * 0.35 * t)
+            draw.line([(0, y), (width, y)], fill=(min(255, r), min(255, g), min(255, b)))
+        return img
+
+    if style == "grid":
+        img = _pr_Image.new("RGB", (width, height), base_rgb)
+        draw = _pr_ImageDraw.Draw(img)
+        grid_color = (
+            min(255, base_rgb[0] + 18),
+            min(255, base_rgb[1] + 20),
+            min(255, base_rgb[2] + 28),
+        )
+        step = 80
+        for x in range(0, width, step):
+            draw.line([(x, 0), (x, height)], fill=grid_color, width=1)
+        for y in range(0, height, step):
+            draw.line([(0, y), (width, y)], fill=grid_color, width=1)
+        return img
+
+    if style == "cinema":
+        img = _pr_Image.new("RGB", (width, height), (8, 10, 18))
+        draw = _pr_ImageDraw.Draw(img)
+        band_h = int(height * 0.12)
+        draw.rectangle([0, 0, width, band_h], fill=(0, 0, 0))
+        draw.rectangle([0, height - band_h, width, height], fill=(0, 0, 0))
+        draw.rectangle([0, band_h, width, band_h + 4], fill=accent_rgb)
+        draw.rectangle([0, height - band_h - 4, width, height - band_h], fill=accent_rgb)
+        return img
+
+    return _pr_Image.new("RGB", (width, height), base_rgb)
+
+
+def generate_preroll_mp4(
+    title: str,
+    subtitle: str = "Now Featuring",
+    filename: str = "custom_preroll.mp4",
+    subfolder: str = "",
+    duration_sec: int = 5,
+    bg_style: str = "gradient",
+    bg_color: str = "#0d1326",
+    accent_color: str = "#4f6df5",
+    bg_image_path: str | None = None,
+    schedule_name: str | None = None,
+) -> str:
+    if _pr_Image is None or _pr_ImageDraw is None or _pr_ImageFont is None:
+        raise RuntimeError("Pillow is not installed in this Python environment")
+
+    base_dir = PREROLL_MEDIA_DIR.resolve()
+    clean_sub = (subfolder or "").strip().strip("/")
+    target_dir = (base_dir / clean_sub).resolve() if clean_sub else base_dir
+    if target_dir != base_dir and base_dir not in target_dir.parents:
+        raise ValueError("Invalid nested subfolder path")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = _pr_Path(filename or "custom_preroll.mp4").name
+    if not safe_name.lower().endswith(".mp4"):
+        safe_name += ".mp4"
+
+    frame_path = target_dir / f".{safe_name}.png"
+    out_path = target_dir / safe_name
+
+    img = _render_generic_background(
+        1920,
+        1080,
+        bg_style=bg_style,
+        bg_color=bg_color,
+        accent_color=accent_color,
+        bg_image_path=bg_image_path,
+    )
+    draw = _pr_ImageDraw.Draw(img)
+    draw.rectangle([160, 280, 1760, 290], fill=accent_color)
+    font_lg = _pr_ImageFont.load_default(size=84)
+    font_sm = _pr_ImageFont.load_default(size=42)
+    draw.text((160, 340), (title or "Feature Presentation")[:80], fill="#ffffff", font=font_lg)
+    draw.text((160, 460), (subtitle or "")[:120], fill="#d6e0f5", font=font_sm)
+    img.save(frame_path)
+
+    dur = max(2, min(30, int(duration_sec)))
+    cmd = [
+        "ffmpeg", "-y",
+        "-loop", "1", "-t", str(dur), "-i", str(frame_path),
+        "-f", "lavfi", "-t", str(dur), "-i", "anullsrc=r=48000:cl=stereo",
+        "-vf", "scale=1920:1080,format=yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart",
+        str(out_path),
+    ]
+    proc = _pr_subprocess.run(cmd, capture_output=True, text=True)
+    frame_path.unlink(missing_ok=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg failed: {proc.stderr[-400:]}")
+
+    if schedule_name:
+        upsert_preroll_schedule({
+            "name": schedule_name,
+            "file_paths": str(out_path),
+            "schedule_type": "always",
+            "priority": 200,
+            "enabled": True,
+        })
+
+    return str(out_path)

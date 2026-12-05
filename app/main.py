@@ -2717,3 +2717,145 @@ def post_fix_match(media_id: int, payload: FixMatchPayload, db: Session = Depend
         return {"ok": True, "result": result}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+from pydantic import BaseModel as _PrBaseModel
+from .services import (
+    list_preroll_schedules as _pr_list,
+    upsert_preroll_schedule as _pr_upsert,
+    delete_preroll_schedule as _pr_delete,
+    resolve_active_prerolls as _pr_active,
+    generate_preroll_mp4 as _pr_generate,
+)
+
+
+class _PrerollSchedulePayload(_PrBaseModel):
+    id: int | None = None
+    name: str
+    file_paths: str
+    schedule_type: str = "default"
+    start_date: str | None = None
+    end_date: str | None = None
+    month_day: int | None = None
+    priority: int = 100
+    enabled: bool = True
+
+
+class _PrerollGeneratePayload(_PrBaseModel):
+    title: str
+    subtitle: str = "Now Featuring"
+    filename: str = "custom_preroll.mp4"
+    subfolder: str = ""
+    duration_sec: int = 5
+    bg_style: str = "gradient"
+    bg_color: str = "#0d1326"
+    accent_color: str = "#4f6df5"
+    bg_image_path: str | None = None
+    schedule_name: str | None = None
+
+
+@app.get("/api/prerolls")
+def api_list_prerolls():
+    return {"schedules": _pr_list()}
+
+
+@app.post("/api/prerolls")
+def api_save_preroll(payload: _PrerollSchedulePayload):
+    return {"ok": True, "schedule": _pr_upsert(payload.model_dump())}
+
+
+@app.delete("/api/prerolls/{schedule_id}")
+def api_delete_preroll(schedule_id: int):
+    if not _pr_delete(schedule_id):
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return {"ok": True, "deleted_id": schedule_id}
+
+
+@app.get("/api/prerolls/active-paths")
+def api_active_prerolls(target_date: str | None = None):
+    return _pr_active(target_date)
+
+
+@app.post("/api/prerolls/generate")
+def api_generate_preroll(payload: _PrerollGeneratePayload):
+    try:
+        out_path = _pr_generate(
+            title=payload.title,
+            subtitle=payload.subtitle,
+            filename=payload.filename,
+            subfolder=payload.subfolder,
+            duration_sec=payload.duration_sec,
+            bg_style=payload.bg_style,
+            bg_color=payload.bg_color,
+            accent_color=payload.accent_color,
+            bg_image_path=payload.bg_image_path,
+            schedule_name=payload.schedule_name,
+        )
+        return {"ok": True, "path": out_path}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+from pathlib import Path as _PrFolderPath
+from fastapi import Query as _PrQuery
+from pydantic import BaseModel as _PrFolderBaseModel
+
+
+class _PrerollFolderCreatePayload(_PrFolderBaseModel):
+    subfolder: str
+
+
+def _resolve_preroll_folder(subfolder: str = "") -> _PrFolderPath:
+    base = _PrFolderPath("/mnt/plex_e/Prerolls").resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    clean = (subfolder or "").strip().strip("/")
+    target = (base / clean).resolve() if clean else base
+    if target != base and base not in target.parents:
+        raise HTTPException(status_code=400, detail="Invalid subfolder path")
+    return target
+
+
+@app.get("/api/prerolls/folders")
+def api_list_preroll_folders(subfolder: str = _PrQuery(default="")):
+    base = _PrFolderPath("/mnt/plex_e/Prerolls").resolve()
+    target = _resolve_preroll_folder(subfolder)
+    target.mkdir(parents=True, exist_ok=True)
+
+    rel_current = "" if target == base else str(target.relative_to(base))
+    parent_rel = None
+    if target != base:
+        p = target.parent
+        parent_rel = "" if p == base else str(p.relative_to(base))
+
+    dirs = sorted(
+        [
+            {
+                "name": child.name,
+                "rel_path": str(child.relative_to(base)),
+                "full_path": str(child),
+            }
+            for child in target.iterdir()
+            if child.is_dir() and not child.name.startswith(".")
+        ],
+        key=lambda x: x["name"].lower(),
+    )
+    mp4s = sorted(
+        [str(child) for child in target.iterdir() if child.is_file() and child.suffix.lower() == ".mp4"]
+    )
+    return {
+        "root": str(base),
+        "current_rel": rel_current,
+        "current_path": str(target),
+        "parent_rel": parent_rel,
+        "folders": dirs,
+        "mp4_files": mp4s,
+    }
+
+
+@app.post("/api/prerolls/folders")
+def api_create_preroll_folder(payload: _PrerollFolderCreatePayload):
+    target = _resolve_preroll_folder(payload.subfolder)
+    target.mkdir(parents=True, exist_ok=True)
+    base = _PrFolderPath("/mnt/plex_e/Prerolls").resolve()
+    rel = "" if target == base else str(target.relative_to(base))
+    return {"ok": True, "rel_path": rel, "full_path": str(target)}

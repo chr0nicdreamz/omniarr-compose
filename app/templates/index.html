@@ -4,7 +4,75 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OmniArr — Unified Media Manager</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.tailwindcss.com">
+let prCurrentRelFolder = "";
+let prParentRelFolder = null;
+let prCurrentMp4s = [];
+
+async function prLoadFolder(relPath = "") {
+  const q = relPath ? `?subfolder=${encodeURIComponent(relPath)}` : "";
+  const res = await fetch(`/api/prerolls/folders${q}`);
+  const data = await res.json();
+  prCurrentRelFolder = data.current_rel || "";
+  prParentRelFolder = data.parent_rel;
+  prCurrentMp4s = data.mp4_files || [];
+
+  const pathEl = document.getElementById("prCurFolderPath");
+  if (pathEl) pathEl.textContent = `${data.current_path} (${prCurrentMp4s.length} .mp4)`;
+
+  const subInput = document.getElementById("prGenSubfolder");
+  if (subInput && prCurrentRelFolder) subInput.value = prCurrentRelFolder;
+
+  const box = document.getElementById("prFolderItems");
+  if (box) {
+    const folderButtons = (data.folders || []).map(
+      f => `<button type="button" class="pr-btn" style="background:#18213b; border:1px solid #324168;" onclick="prLoadFolder('${f.rel_path.replace(/'/g, "\'")}')">[Folder] ${f.name}</button>`
+    );
+    const clipBadges = prCurrentMp4s.map(
+      mp4 => `<span style="background:#151d33; border:1px solid #283558; border-radius:6px; padding:6px 10px; font-size:0.82rem;">${mp4.split("/").pop()}</span>`
+    );
+    box.innerHTML = [...folderButtons, ...clipBadges].join("") || '<span style="color:#7d8fb3; font-size:0.85rem;">Empty folder — create a subfolder or generate an MP4.</span>';
+  }
+}
+
+function prGoParentFolder() {
+  if (prParentRelFolder !== null && prParentRelFolder !== undefined) {
+    prLoadFolder(prParentRelFolder);
+  }
+}
+
+async function prCreateFolder() {
+  const nameInput = document.getElementById("prNewFolderName");
+  const raw = (nameInput?.value || "").trim();
+  const targetRel = raw
+    ? (prCurrentRelFolder ? `${prCurrentRelFolder}/${raw.replace(/^\/+|\/+$/g, "")}` : raw.replace(/^\/+|\/+$/g, ""))
+    : prCurrentRelFolder;
+  if (!targetRel) return;
+
+  const res = await fetch("/api/prerolls/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ subfolder: targetRel }),
+  });
+  const data = await res.json();
+  if (data.ok) {
+    if (nameInput) nameInput.value = "";
+    prLoadFolder(data.rel_path);
+  }
+}
+
+function prUseCurrentFolderClips() {
+  const pathsInput = document.getElementById("prPaths");
+  if (!pathsInput) return;
+  if (prCurrentMp4s.length > 0) {
+    pathsInput.value = prCurrentMp4s.join(";");
+  } else {
+    const curPath = document.getElementById("prCurFolderPath")?.textContent?.split(" (")[0] || "/mnt/plex_e/Prerolls";
+    pathsInput.value = `${curPath}/`;
+  }
+}
+
+</script>
 <style>
     .media-card-row { content-visibility: auto; contain-intrinsic-size: 72px; }
 </style>
@@ -638,7 +706,23 @@
                 <div class="text-xs text-slate-400 bg-slate-900/50 border border-slate-800/80 rounded-xl px-4 py-3">No wanted movies queued right now.</div>
                 {% endif %}
             </details>
-        </section>
+        
+  <div id="prFolderBrowser" style="margin-top:16px; padding-top:14px; border-top:1px solid #243052;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+      <div>
+        <strong>Browse / Add Folder:</strong> <code id="prCurFolderPath">/mnt/plex_e/Prerolls</code>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <button type="button" class="pr-btn" onclick="prGoParentFolder()">Up Folder</button>
+        <input id="prNewFolderName" type="text" placeholder="New Subfolder (e.g. Holiday/2026)" style="width:220px;" />
+        <button type="button" class="pr-btn" onclick="prCreateFolder()">Create Folder</button>
+        <button type="button" class="pr-btn" onclick="prUseCurrentFolderClips()">Add Folder .mp4s to Schedule</button>
+      </div>
+    </div>
+    <div id="prFolderItems" style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"></div>
+  </div>
+
+</section>
 
         <!-- HOME OVERVIEW: TV SHOWS (WHAT YOU HAVE vs WANTED) -->
         <section class="mb-8 space-y-6">
@@ -2726,6 +2810,179 @@ async function submitFixMatch() {
     alert('Fix Match failed: ' + (err.detail || res.statusText));
   }
 }
+</script>
+
+
+<style>
+#prerollManager input,
+#prerollManager select {
+  background: #18213b;
+  color: #e5e9f5;
+  border: 1px solid #324168;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  color-scheme: dark;
+}
+#prerollManager input::placeholder {
+  color: #7d8fb3;
+}
+#prerollManager input:focus,
+#prerollManager select:focus {
+  outline: none;
+  border-color: #4f6df5;
+}
+#prerollManager .pr-btn {
+  background: #4f6df5;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 9px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  align-self: flex-start;
+}
+#prerollManager .pr-btn:hover {
+  background: #3d5be0;
+}
+#prerollManager .pr-del-btn {
+  background: #2a1822;
+  color: #f87171;
+  border: 1px solid #5c2638;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  margin-left: 8px;
+}
+#prerollManager .pr-del-btn:hover {
+  background: #3d1f2e;
+}
+</style>
+<section id="prerollManager" style="margin:24px 0; background:#11172a; border:1px solid #26314f; border-radius:12px; padding:18px; color:#e5e9f5;">
+  <h3 style="margin-top:0;">Plex Pre-Roll Schedules &amp; FFmpeg Creator</h3>
+
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
+    <div>
+      <h4 style="margin:0 0 8px 0;">Create / Update Schedule</h4>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <input id="prName" type="text" placeholder="Schedule Name (e.g. Holiday Rotation)" />
+        <input id="prPaths" type="text" placeholder="/mnt/plex_e/Prerolls/clip1.mp4;/mnt/plex_e/Prerolls/clip2.mp4" />
+        <select id="prType">
+          <option value="default">Default (Fallback)</option>
+          <option value="always">Always Active</option>
+          <option value="date_range">Date Range</option>
+          <option value="monthly">Monthly Day</option>
+        </select>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="prStart" type="date" />
+          <input id="prEnd" type="date" />
+          <input id="prMonthDay" type="number" min="1" max="31" placeholder="Day (1-31)" style="width:110px;" />
+        </div>
+        <button type="button" class="pr-btn" onclick="savePrerollSchedule()">Save Schedule</button>
+      </div>
+    </div>
+
+    <div>
+      <h4 style="margin:0 0 8px 0;">Generate Pre-Roll Video (FFmpeg)</h4>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <input id="prGenTitle" type="text" placeholder="Main Title (e.g. Tonight's Feature)" />
+        <input id="prGenSubtitle" type="text" placeholder="Subtitle (e.g. Grab Your Snacks)" />
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="prGenSubfolder" type="text" placeholder="Nested Subfolder (e.g. Holiday/2026)" style="flex:1; min-width:170px;" />
+          <input id="prGenFile" type="text" value="tonights_feature.mp4" style="flex:1; min-width:150px;" />
+          <input id="prGenDur" type="number" min="2" max="30" value="5" style="width:90px;" />
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <select id="prGenBgStyle" style="min-width:140px;">
+            <option value="gradient">Gradient BG</option>
+            <option value="solid">Solid BG</option>
+            <option value="grid">Grid BG</option>
+            <option value="cinema">Cinema Bars BG</option>
+          </select>
+          <input id="prGenBgImage" type="text" placeholder="Optional BG Image Path on Disk (.png/.jpg)" style="flex:1; min-width:200px;" />
+        </div>
+        <button type="button" class="pr-btn" onclick="generatePrerollClip()">Generate MP4</button>
+        <div id="prGenResult" style="font-size:0.85rem; color:#9fb2df;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-top:16px;">
+    <strong>Active Plex String:</strong> <code id="prActiveString">Loading...</code>
+    <ul id="prScheduleList" style="margin-top:8px; list-style:none; padding-left:0; display:flex; flex-direction:column; gap:6px;"></ul>
+  </div>
+</section>
+
+<script>
+async function refreshPrerolls() {
+  const [listRes, activeRes] = await Promise.all([
+    fetch('/api/prerolls'),
+    fetch('/api/prerolls/active-paths'),
+  ]);
+  const listData = await listRes.json();
+  const activeData = await activeRes.json();
+
+  const activeEl = document.getElementById('prActiveString');
+  const listEl = document.getElementById('prScheduleList');
+  if (activeEl) activeEl.textContent = activeData.plex_preroll_string || '(none)';
+  if (listEl) {
+    listEl.innerHTML = (listData.schedules || [])
+      .map(s => `<li><strong>${s.name}</strong> [${s.schedule_type}] — <code>${s.file_paths}</code> <button type="button" class="pr-del-btn" onclick="deletePrerollSchedule(${s.id})">Delete</button></li>`)
+      .join('');
+  }
+}
+
+async function savePrerollSchedule() {
+  const payload = {
+    name: document.getElementById('prName').value,
+    file_paths: document.getElementById('prPaths').value,
+    schedule_type: document.getElementById('prType').value,
+    start_date: document.getElementById('prStart').value || null,
+    end_date: document.getElementById('prEnd').value || null,
+    month_day: document.getElementById('prMonthDay').value ? parseInt(document.getElementById('prMonthDay').value, 10) : null,
+    enabled: true,
+  };
+  await fetch('/api/prerolls', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  refreshPrerolls();
+prLoadFolder("");
+}
+
+async function deletePrerollSchedule(id) {
+  await fetch(`/api/prerolls/${id}`, { method: 'DELETE' });
+  refreshPrerolls();
+}
+
+async function generatePrerollClip() {
+  const bgImgVal = (document.getElementById('prGenBgImage')?.value || '').trim();
+  const payload = {
+    title: document.getElementById('prGenTitle').value || 'Feature Presentation',
+    subtitle: document.getElementById('prGenSubtitle').value || '',
+    subfolder: (document.getElementById('prGenSubfolder')?.value || '').trim(),
+    filename: document.getElementById('prGenFile').value || 'preroll.mp4',
+    duration_sec: parseInt(document.getElementById('prGenDur').value || '5', 10),
+    bg_style: document.getElementById('prGenBgStyle')?.value || 'gradient',
+    bg_image_path: bgImgVal || null,
+  };
+  const res = await fetch('/api/prerolls/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  document.getElementById('prGenResult').textContent = data.ok ? `Created: ${data.path}` : (data.detail || 'Error');
+  refreshPrerolls();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (document.getElementById('prerollManager')) {
+    refreshPrerolls();
+  }
+});
 </script>
 
 </body>
