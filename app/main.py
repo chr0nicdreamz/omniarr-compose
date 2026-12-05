@@ -657,7 +657,7 @@ async def _do_force_import_torrent(payload: dict, db: Session):
     template = cfg.get(fmt_key, "{Title} ({Year})")
     folder_name = template.replace("{Title}", item.title).replace("{Year}", str(item.year or "")).replace("()", "").strip()
     clean_name = re.sub(r'[\\/*?:"<>|]', "", folder_name)
-    target_base = get_best_dest_dir(item.media_type, cfg, db) / clean_name
+    target_base = _resolve_import_target_base(item, cfg, db, clean_name)
     mode = cfg.get("import_mode", "hardlink")
 
     imported_files = 0
@@ -744,6 +744,26 @@ def api_scan_unmapped(db: Session = Depends(get_db)):
     media_list = [{"id": i.id, "title": f"{i.title} ({i.year})" if i.year else i.title, "media_type": i.media_type} for i in db.query(MediaItem).order_by(MediaItem.title.asc()).all()]
     return {"files": found[:100], "media": media_list}
 
+def _resolve_import_target_base(item, cfg: dict, db, clean_name: str):
+    chosen_fp = (getattr(item, "file_path", None) or "").strip()
+    chosen_rf = (getattr(item, "root_folder", None) or "").strip()
+    if chosen_fp:
+        p_fp = Path(chosen_fp)
+        return p_fp if (p_fp.suffix == "" or p_fp.is_dir()) else p_fp.parent
+    if chosen_rf:
+        return Path(chosen_rf) / clean_name
+    roots_map = get_media_roots(db)
+    norm_target = re.sub(r"[^a-z0-9]+", "", clean_name.lower())
+    for r_dir in roots_map.get(item.media_type, []):
+        cand = Path(r_dir) / clean_name
+        if cand.exists():
+            return cand
+        if Path(r_dir).is_dir():
+            for entry in Path(r_dir).iterdir():
+                if entry.is_dir() and re.sub(r"[^a-z0-9]+", "", entry.name.lower()) == norm_target:
+                    return entry
+    return get_best_dest_dir(item.media_type, cfg, db, hint=f"{item.title} {clean_name}") / clean_name
+
 @app.post("/api/manual-import/run")
 async def api_run_manual_import(payload: dict, db: Session = Depends(get_db)):
     src_str = payload.get("file_path", "").strip()
@@ -757,8 +777,8 @@ async def api_run_manual_import(payload: dict, db: Session = Depends(get_db)):
     template = cfg.get(fmt_key, "{Title} ({Year})")
     folder_name = template.replace("{Title}", item.title).replace("{Year}", str(item.year or "")).replace("()", "").strip()
     clean_name = re.sub(r'[\/*?:"<>|]', "", folder_name)
-    target_base = get_best_dest_dir(item.media_type, cfg, db) / clean_name
-    transfer_file(src, target_base / src.name, cfg.get("import_mode", "hardlink"))
+    target_base = _resolve_import_target_base(item, cfg, db, clean_name)
+    transfer_file(src, target_base / build_clean_filename(item, src.name, cfg), cfg.get("import_mode", "hardlink"))
     item.status = "available"
     item.file_path = str(target_base)
     db.commit()

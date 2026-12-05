@@ -164,16 +164,21 @@ def get_drive_stats(db: Session = None, force: bool = False) -> list:
     return res
 
 def translate_qbit_path(remote_path: str, cfg: dict) -> Path:
-    norm_path = (remote_path or '').replace('\\', '/')
-    remote_prefix = (cfg.get('qbit_remote_path', '/downloads') or '').replace('\\', '/').rstrip('/')
+    norm_path = (remote_path or '').replace('\\', '/').lstrip('/')
+    remote_prefix = (cfg.get('qbit_remote_path', '/downloads') or '').replace('\\', '/').strip('/')
+    if norm_path and not norm_path.startswith('/'):
+        norm_path_cmp = '/' + norm_path
+    else:
+        norm_path_cmp = norm_path
+    prefix_cmp = ('/' + remote_prefix) if remote_prefix else ''
     local_prefix = (cfg.get('qbit_local_mount', '/downloads') or '/downloads').rstrip('/')
-    if remote_prefix and norm_path.lower().startswith(remote_prefix.lower()):
-        rel = norm_path[len(remote_prefix):].lstrip('/')
+    if prefix_cmp and norm_path_cmp.lower().startswith(prefix_cmp.lower()):
+        rel = norm_path_cmp[len(prefix_cmp):].lstrip('/')
         return Path(local_prefix) / rel
     candidate = Path(local_prefix) / Path(norm_path).name
     if candidate.exists():
         return candidate
-    return Path(norm_path)
+    return Path(norm_path_cmp or norm_path)
 
 def get_best_dest_dir(media_type: str, cfg: dict, db: Session = None, hint: str = "") -> Path:
     try:
@@ -204,9 +209,18 @@ def get_best_dest_dir(media_type: str, cfg: dict, db: Session = None, hint: str 
                 if target_p.exists() and shutil.disk_usage(target_p).free >= min_free_bytes:
                     return target_p
 
-    candidates = [p for p in type_roots if p.exists()]
+    is_3d_req = any(tok in f"{hint_l} {raw_rules}".lower() for tok in (" 3d", "-3d", ".3d", "(3d)", "/3d", "hsbs", "sbs", "hou", "tab"))
+    filtered_roots = []
+    for r_p in type_roots:
+        r_low = str(r_p).lower()
+        if not is_3d_req and ("3d movies" in r_low or r_low.endswith("/3d")):
+            continue
+        filtered_roots.append(r_p)
+    pool_roots = filtered_roots if filtered_roots else type_roots
+
+    candidates = [p for p in pool_roots if p.exists()]
     if not candidates:
-        fallback = type_roots[0]
+        fallback = pool_roots[0]
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback
     eligible = [p for p in candidates if shutil.disk_usage(p).free >= min_free_bytes]
@@ -883,7 +897,32 @@ async def check_downloads_and_import(db: Session):
             template = cfg.get(fmt_key, "{Title} ({Year})")
             folder_name = template.replace("{Title}", item.title).replace("{Year}", str(item.year or "")).replace("()", "").strip()
             clean_name = re.sub(r'[\\/*?:"<>|]', "", folder_name)
-            target_base = get_best_dest_dir(item.media_type, cfg, db) / clean_name
+            chosen_fp = (getattr(item, "file_path", None) or "").strip()
+            chosen_rf = (getattr(item, "root_folder", None) or "").strip()
+            if chosen_fp:
+                p_fp = Path(chosen_fp)
+                # If file_path already points to a movie folder (or file inside one), keep that folder
+                target_base = p_fp if (p_fp.suffix == "" or p_fp.is_dir()) else p_fp.parent
+            elif chosen_rf:
+                target_base = Path(chosen_rf) / clean_name
+            else:
+                # Check if a matching folder already exists in any configured root
+                roots_map = get_media_roots(db)
+                existing_match = None
+                norm_target = re.sub(r"[^a-z0-9]+", "", clean_name.lower())
+                for r_dir in roots_map.get(item.media_type, []):
+                    cand = Path(r_dir) / clean_name
+                    if cand.exists():
+                        existing_match = cand
+                        break
+                    if Path(r_dir).is_dir():
+                        for entry in Path(r_dir).iterdir():
+                            if entry.is_dir() and re.sub(r"[^a-z0-9]+", "", entry.name.lower()) == norm_target:
+                                existing_match = entry
+                                break
+                    if existing_match:
+                        break
+                target_base = existing_match or (get_best_dest_dir(item.media_type, cfg, db) / clean_name)
 
             if content_path.is_file():
                 transfer_file(content_path, target_base / build_clean_filename(item, content_path.name, cfg), mode)
