@@ -10,6 +10,8 @@ class MediaItem(Base):
     year = Column(Integer, nullable=True)
     media_type = Column(String)  # 'movie', 'tv', 'music'
     external_id = Column(String, index=True)
+    tmdb_id = Column(String, nullable=True, index=True)
+    imdb_id = Column(String, nullable=True, index=True)
     quality_profile = Column(String, default="1080p")
     root_folder = Column(String, nullable=True)
     monitored_seasons = Column(Text, default="[]")

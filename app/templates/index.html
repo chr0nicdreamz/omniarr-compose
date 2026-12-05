@@ -74,9 +74,61 @@ function prUseCurrentFolderClips() {
 }
 
 
+async function previewPrerollSchedule(targetDate = "") {
+  const outEl = document.getElementById("prSchedulePreview");
+  const dateInput = document.getElementById("prPreviewDate");
+  const chosenDate = (targetDate || dateInput?.value || "").trim();
+  const q = chosenDate ? `?target_date=${encodeURIComponent(chosenDate)}` : "";
+  if (outEl) outEl.textContent = "Resolving active pre-roll schedule...";
+  try {
+    const res = await fetch(`/api/prerolls/active-paths${q}`);
+    const data = await res.json();
+    if (!outEl) return;
+    const paths = Array.isArray(data.paths)
+      ? data.paths.join(";")
+      : (data.preroll_string || data.active_paths || JSON.stringify(data));
+    const matched = data.schedule_name || data.matched_schedule || data.rule_name || "resolved";
+    outEl.textContent = `Preview (${data.target_date || chosenDate || "today"} · ${matched}): ${paths || "(none)"}`;
+  } catch (err) {
+    if (outEl) outEl.textContent = `Preview error: ${err}`;
+  }
+}
+
+async function previewPrerollSchedule(targetDate = "") {
+  const outEl = document.getElementById("prSchedulePreview");
+  const dateInput = document.getElementById("prPreviewDate");
+  const chosenDate = (targetDate || dateInput?.value || "").trim();
+  const q = chosenDate ? `?target_date=${encodeURIComponent(chosenDate)}` : "";
+  if (outEl) outEl.textContent = "Resolving active pre-roll schedule...";
+  try {
+    const res = await fetch(`/api/prerolls/active-paths${q}`);
+    const data = await res.json();
+    if (!outEl) return;
+    const paths = Array.isArray(data.paths)
+      ? data.paths.join(";")
+      : (data.preroll_string || data.active_paths || JSON.stringify(data));
+    const matched = data.schedule_name || data.matched_schedule || data.rule_name || "resolved";
+    outEl.textContent = `Preview (${data.target_date || chosenDate || "today"} · ${matched}): ${paths || "(none)"}`;
+  } catch (err) {
+    if (outEl) outEl.textContent = `Preview error: ${err}`;
+  }
+}
+
 async function syncPrerollsToPlex() {
   const statusEl = document.getElementById("prSyncStatus");
   if (statusEl) statusEl.textContent = "Syncing active pre-rolls to Plex...";
+  const bar = document.getElementById("prPreviewToolbar");
+  if (bar && !document.getElementById("prPreviewDate")) {
+    bar.innerHTML = '<input id="prPreviewDate" type="date" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs">' +
+      '<button type="button" onclick="previewPrerollSchedule()" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium">🔍 Dry-Run Preview</button>' +
+      '<span id="prSchedulePreview" class="text-xs text-slate-300 font-mono"></span>';
+  }
+  const bar = document.getElementById("prPreviewToolbar");
+  if (bar && !document.getElementById("prPreviewDate")) {
+    bar.innerHTML = '<input id="prPreviewDate" type="date" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs">' +
+      '<button type="button" onclick="previewPrerollSchedule()" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium">🔍 Dry-Run Preview</button>' +
+      '<span id="prSchedulePreview" class="text-xs text-slate-300 font-mono"></span>';
+  }
   try {
     const res = await fetch("/api/prerolls/sync-plex", { method: "POST" });
     const data = await res.json();
@@ -1157,6 +1209,7 @@ window.prFsSelectFolder = function() {
                     ('clients', '⬇️ Download Clients'),
                     ('connect', '🔌 Connections'),
                     ('backup', '💾 Backup & Restore'),
+                    ('layout', '🎨 Layout'),
                     ('features', '⚙️ Feature Settings')
                 ] %}
                 {% for skey, slabel in sec_tabs %}
@@ -1770,10 +1823,15 @@ window.prFsSelectFolder = function() {
                         <label class="block text-xs text-slate-400 mb-1">Post-Import Webhook URL (Optional)</label>
                         <input type="url" name="post_import_webhook_url" value="{{ cfg.post_import_webhook_url or '' }}" placeholder="http://..." class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
                     </div>
-                    <div class="md:col-span-2 flex flex-wrap items-center gap-3 pt-1">
-                        <button type="button" class="pr-btn" onclick="omniTestHooks()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
+                    <div class="md:col-span-2 flex flex-wrap items-center gap-2 pt-1">
+                        <input id="omni-hook-sample-path" type="text" placeholder="/data/media/sample.mkv" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono w-64">
+                        <button type="button" class="pr-btn" onclick="omniRunHookTest(false)" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
                             ⚡ Test Post-Import Hooks
                         </button>
+                        <button id="omni-hook-retry-btn" type="button" class="pr-btn hidden" onclick="omniRunHookTest(true)" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 px-3 py-1.5 rounded text-xs font-medium">
+                            ↻ Retry Last Hook
+                        </button>
+                        <span id="omni-hook-status-badge" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-400">Idle</span>
                         <span id="omni-hooks-test-out" class="text-xs font-mono text-slate-400"></span>
                     </div>
                 </div>
@@ -1822,6 +1880,9 @@ window.prFsSelectFolder = function() {
                         <button type="button" class="pr-btn" onclick="omniSearchCutoffUpgrades()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-semibold">
                             ⚡ Search Cutoff Upgrades
                         </button>
+                        <button id="omni-cutoff-retry-btn" type="button" class="pr-btn hidden" onclick="omniSearchCutoffUpgrades()" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 px-2.5 py-1.5 rounded text-xs font-medium">
+                            ↻ Retry Upgrade Search
+                        </button>
                         <span id="omni-wanted-cutoff-meta" class="text-xs text-slate-400 ml-1"></span>
                     </div>
                     <div id="omni-wanted-cutoff-list" class="md:col-span-2 space-y-1.5 max-h-64 overflow-y-auto text-xs"></div>
@@ -1850,6 +1911,12 @@ window.prFsSelectFolder = function() {
                 </div>
             </div>
 
+            <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded text-sm font-medium">Save Feature Settings</button>
+        </form>
+        {% endif %}
+
+        {% if settings_section == 'layout' %}
+        <div class="space-y-5 max-w-6xl">
             <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
                 <h2 class="text-lg font-semibold text-indigo-300 border-b border-slate-800 pb-2">⬇️ Download Ticker Layout</h2>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
@@ -1871,10 +1938,72 @@ window.prFsSelectFolder = function() {
                         <button type="button" onclick="setQbitTickerPos('hidden')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">✕ Hide</button>
                     </div>
                 </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-800/80 text-xs">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Side Dock Width (px)</label>
+                        <input id="layout-side-width" type="number" min="220" max="460" step="10" value="288" onchange="updateLayoutPref('sideWidth', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm">
+                    </div>
+                    <label class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer">
+                        <div>
+                            <div class="font-semibold text-slate-100">Compact Side Chip</div>
+                            <div class="text-slate-400">Slimmer vertical card when docked left/right</div>
+                        </div>
+                        <input id="layout-side-compact" type="checkbox" onchange="updateLayoutPref('sideCompact', this.checked)" class="w-4 h-4 accent-indigo-500">
+                    </label>
+                    <label class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer">
+                        <div>
+                            <div class="font-semibold text-slate-100">Show When Idle</div>
+                            <div class="text-slate-400">Keep ticker visible even with 0 active downloads</div>
+                        </div>
+                        <input id="layout-ticker-idle" type="checkbox" onchange="updateLayoutPref('tickerShowIdle', this.checked)" class="w-4 h-4 accent-indigo-500">
+                    </label>
+                </div>
             </div>
 
-            <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded text-sm font-medium">Save Feature Settings</button>
-        </form>
+            <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+                <h2 class="text-lg font-semibold text-indigo-300 border-b border-slate-800 pb-2">🗂️ Library Grid &amp; Card Density</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end text-xs">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Card Density</label>
+                        <select id="layout-card-density" onchange="updateLayoutPref('cardDensity', this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm">
+                            <option value="comfortable">Comfortable (Default)</option>
+                            <option value="compact">Compact</option>
+                            <option value="spacious">Spacious</option>
+                        </select>
+                    </div>
+                    <label class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer">
+                        <div>
+                            <div class="font-semibold text-slate-100">Hide Poster Badges</div>
+                            <div class="text-slate-400">Cleaner posters on library cards</div>
+                        </div>
+                        <input id="layout-hide-badges" type="checkbox" onchange="updateLayoutPref('hideBadges', this.checked)" class="w-4 h-4 accent-indigo-500">
+                    </label>
+                    <label class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer">
+                        <div>
+                            <div class="font-semibold text-slate-100">Hide Bulk Action Bar</div>
+                            <div class="text-slate-400">Suppress floating bulk toolbar</div>
+                        </div>
+                        <input id="layout-hide-bulk" type="checkbox" onchange="updateLayoutPref('hideBulkBar', this.checked)" class="w-4 h-4 accent-indigo-500">
+                    </label>
+                </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+                <h2 class="text-lg font-semibold text-indigo-300 border-b border-slate-800 pb-2">🧭 Header &amp; Navigation Polish</h2>
+                <div class="flex flex-wrap items-center justify-between gap-4 text-xs">
+                    <label class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer flex-1 min-w-[260px]">
+                        <div>
+                            <div class="font-semibold text-slate-100">Compact Top Header</div>
+                            <div class="text-slate-400">Tighter header spacing and nav buttons</div>
+                        </div>
+                        <input id="layout-compact-header" type="checkbox" onchange="updateLayoutPref('compactHeader', this.checked)" class="w-4 h-4 accent-indigo-500">
+                    </label>
+                    <button type="button" onclick="resetLayoutDefaults()" class="px-4 py-2.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 font-medium">
+                        ↺ Reset Layout Defaults
+                    </button>
+                </div>
+            </div>
+        </div>
         {% endif %}
 
         {% if settings_section == 'backup' %}
@@ -2280,9 +2409,10 @@ window.prFsSelectFolder = function() {
 
     <!-- Slim Live qBittorrent Download Ticker -->
     <div id="omni-qbit-ticker" class="hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-1.5 text-[11px] flex flex-wrap items-center gap-3">
-        <span class="font-bold text-emerald-400 shrink-0">⬇️ Active Downloads:</span>
+        <span class="font-bold text-emerald-400 shrink-0">⬇️ Active Downloads <span id="omni-qbit-count" class="text-slate-400 font-normal"></span>:</span>
         <div id="omni-qbit-items" class="flex flex-wrap items-center gap-4 overflow-x-auto flex-1"></div>
         <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <button id="omni-qbit-collapse-btn" type="button" title="Collapse / Expand Side Dock" onclick="toggleQbitSideCollapse()" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⊟</button>
             <button type="button" title="Move to Bottom" onclick="setQbitTickerPos('bottom')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬇</button>
             <button type="button" title="Move to Top" onclick="setQbitTickerPos('top')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬆</button>
             <button type="button" title="Move to Left Side" onclick="setQbitTickerPos('left')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬅</button>
@@ -3277,6 +3407,86 @@ document.addEventListener('DOMContentLoaded', () => {
     return ["bottom", "top", "left", "right", "hidden"].includes(v) ? v : "bottom";
   }
 
+  const PREFS_KEY = "omniarr_layout_prefs_v1";
+  const DEFAULT_PREFS = {
+    sideWidth: 288,
+    sideCompact: false,
+    tickerShowIdle: false,
+    cardDensity: "comfortable",
+    hideBadges: false,
+    hideBulkBar: false,
+    compactHeader: false
+  };
+
+  function getPrefs() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+      return Object.assign({}, DEFAULT_PREFS, parsed);
+    } catch (_) {
+      return Object.assign({}, DEFAULT_PREFS);
+    }
+  }
+
+  function syncControls(prefs) {
+    const sw = document.getElementById("layout-side-width");
+    if (sw) sw.value = prefs.sideWidth;
+    const sc = document.getElementById("layout-side-compact");
+    if (sc) sc.checked = Boolean(prefs.sideCompact);
+    const ti = document.getElementById("layout-ticker-idle");
+    if (ti) ti.checked = Boolean(prefs.tickerShowIdle);
+    const cd = document.getElementById("layout-card-density");
+    if (cd) cd.value = prefs.cardDensity || "comfortable";
+    const hb = document.getElementById("layout-hide-badges");
+    if (hb) hb.checked = Boolean(prefs.hideBadges);
+    const hbk = document.getElementById("layout-hide-bulk");
+    if (hbk) hbk.checked = Boolean(prefs.hideBulkBar);
+    const ch = document.getElementById("layout-compact-header");
+    if (ch) ch.checked = Boolean(prefs.compactHeader);
+  }
+
+  function applyExtraLayout(prefs) {
+    let styleTag = document.getElementById("omniarr-layout-extras-style");
+    if (!styleTag) {
+      styleTag = document.createElement("style");
+      styleTag.id = "omniarr-layout-extras-style";
+      document.head.appendChild(styleTag);
+    }
+    const rules = [];
+    if (prefs.cardDensity === "compact") {
+      rules.push(".media-card { padding: 0.55rem !important; font-size: 0.85em; }");
+    } else if (prefs.cardDensity === "spacious") {
+      rules.push(".media-card { padding: 1.25rem !important; }");
+    }
+    if (prefs.hideBadges) {
+      rules.push(".media-card .badge, .media-card [class*='badge'] { display: none !important; }");
+    }
+    if (prefs.hideBulkBar) {
+      rules.push("#omni-bulk-bar, [id*='bulk-bar'] { display: none !important; }");
+    }
+    if (prefs.compactHeader) {
+      rules.push("header { padding-top: 0.4rem !important; padding-bottom: 0.4rem !important; }");
+    }
+    styleTag.textContent = rules.join("\n");
+  }
+
+  window.updateLayoutPref = function(key, val) {
+    const prefs = getPrefs();
+    if (key === "sideWidth") {
+      const n = parseInt(val, 10);
+      prefs.sideWidth = Number.isFinite(n) ? Math.min(460, Math.max(220, n)) : 288;
+    } else {
+      prefs[key] = val;
+    }
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    applyLayout();
+  };
+
+  window.resetLayoutDefaults = function() {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(PREFS_KEY);
+    applyLayout();
+  };
+
   function clearBodyOffsets() {
     document.body.style.paddingTop = "";
     document.body.style.paddingBottom = "";
@@ -3288,12 +3498,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById("omni-qbit-ticker");
     if (!el) return;
     const pos = getPos();
+    const prefs = getPrefs();
+    syncControls(prefs);
+    applyExtraLayout(prefs);
+
     const sel = document.getElementById("qbit-ticker-pos-select");
     if (sel && sel.value !== pos) sel.value = pos;
 
     clearBodyOffsets();
+    el.style.width = "";
+    el.style.maxHeight = "";
     el.className = "fixed z-30 bg-slate-950/95 border-slate-800 px-4 py-1.5 text-[11px] flex flex-wrap items-center gap-3";
-    if (pos === "hidden" || !hasActiveDownloads) {
+    const shouldShow = hasActiveDownloads || Boolean(prefs.tickerShowIdle);
+    if (pos === "hidden" || !shouldShow) {
       el.classList.add("hidden");
       return;
     }
@@ -3303,12 +3520,26 @@ document.addEventListener('DOMContentLoaded', () => {
         const h = el.getBoundingClientRect().height || 36;
         document.body.style.paddingTop = `${Math.ceil(h + 6)}px`;
       });
-    } else if (pos === "left") {
-      el.classList.add("top-20", "left-3", "w-72", "max-h-[70vh]", "overflow-y-auto", "rounded-xl", "border", "flex-col", "items-start");
-      document.body.style.paddingLeft = "19rem";
-    } else if (pos === "right") {
-      el.classList.add("top-20", "right-3", "w-72", "max-h-[70vh]", "overflow-y-auto", "rounded-xl", "border", "flex-col", "items-start");
-      document.body.style.paddingRight = "19rem";
+    } else if (pos === "left" || pos === "right") {
+      const isLeft = pos === "left";
+      const collapsed = isSideCollapsed();
+      const itemsEl = document.getElementById("omni-qbit-items");
+      const countEl = document.getElementById("omni-qbit-count");
+      const colBtn = document.getElementById("omni-qbit-collapse-btn");
+      const count = itemsEl ? itemsEl.children.length : 0;
+      if (countEl) countEl.textContent = count > 0 ? `(${count})` : "";
+      if (colBtn) colBtn.textContent = collapsed ? "⊞" : "⊟";
+      if (itemsEl) itemsEl.classList.toggle("hidden", collapsed);
+
+      const w = collapsed ? 190 : (prefs.sideCompact ? Math.min(prefs.sideWidth, 230) : prefs.sideWidth);
+      el.style.width = `${w}px`;
+      el.style.maxHeight = collapsed ? "3rem" : (prefs.sideCompact ? "45vh" : "70vh");
+      el.classList.add("top-20", isLeft ? "left-3" : "right-3", "overflow-y-auto", "rounded-xl", "border", "flex-col", "items-start");
+      if (isLeft) {
+        document.body.style.paddingLeft = `${w + 16}px`;
+      } else {
+        document.body.style.paddingRight = `${w + 16}px`;
+      }
     } else {
       el.classList.add("bottom-0", "inset-x-0", "border-t");
       requestAnimationFrame(() => {
@@ -3317,6 +3548,16 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
   }
+
+  const COLLAPSE_KEY = "omniarr_qbit_side_collapsed";
+  function isSideCollapsed() {
+    return localStorage.getItem(COLLAPSE_KEY) === "1";
+  }
+
+  window.toggleQbitSideCollapse = function() {
+    localStorage.setItem(COLLAPSE_KEY, isSideCollapsed() ? "0" : "1");
+    applyLayout();
+  };
 
   window.setQbitTickerPos = function(pos) {
     if (!["bottom", "top", "left", "right", "hidden"].includes(pos)) pos = "bottom";
@@ -3351,6 +3592,86 @@ document.addEventListener('DOMContentLoaded', () => {
       obs.observe(itemsEl, { childList: true, subtree: true });
     }
     applyLayout();
+  });
+})();
+</script>
+
+
+<script>
+(function() {
+  const HOOK_LAST_KEY = "omniarr_last_hook_run_v1";
+
+  function renderHookBadge(ok, labelText, detailText, showRetry) {
+    const badge = document.getElementById("omni-hook-status-badge");
+    const out = document.getElementById("omni-hooks-test-out");
+    const retryBtn = document.getElementById("omni-hook-retry-btn");
+    if (badge) {
+      badge.textContent = labelText;
+      badge.className = ok
+        ? "px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/40 text-emerald-300"
+        : "px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-950/80 border border-rose-500/40 text-rose-300";
+    }
+    if (out && detailText !== undefined) {
+      out.textContent = detailText;
+    }
+    if (retryBtn) {
+      retryBtn.classList.toggle("hidden", !showRetry);
+    }
+  }
+
+  window.omniRunHookTest = async function(isRetry) {
+    const input = document.getElementById("omni-hook-sample-path");
+    let samplePath = (input?.value || "").trim();
+    if (isRetry && !samplePath) {
+      try {
+        const last = JSON.parse(localStorage.getItem(HOOK_LAST_KEY) || "{}");
+        samplePath = last.file_path || "";
+      } catch (_) {}
+    }
+    if (!samplePath) samplePath = "/data/media";
+
+    renderHookBadge(true, isRetry ? "Retrying..." : "Running...", `Testing path: ${samplePath}`, false);
+    try {
+      const res = await fetch("/api/hooks/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_path: samplePath })
+      });
+      const data = await res.json();
+      const ok = res.ok && Boolean(data.ok);
+      const summary = JSON.stringify(data.results || data).slice(0, 180);
+      localStorage.setItem(HOOK_LAST_KEY, JSON.stringify({
+        file_path: samplePath,
+        ok,
+        at: new Date().toISOString()
+      }));
+      renderHookBadge(ok, ok ? "Last Run: OK" : "Last Run: Failed", summary, !ok);
+    } catch (err) {
+      localStorage.setItem(HOOK_LAST_KEY, JSON.stringify({
+        file_path: samplePath,
+        ok: false,
+        at: new Date().toISOString()
+      }));
+      renderHookBadge(false, "Last Run: Error", String(err), true);
+    }
+  };
+
+  window.omniTestHooks = function() {
+    return window.omniRunHookTest(false);
+  };
+
+  document.addEventListener("DOMContentLoaded", function() {
+    try {
+      const last = JSON.parse(localStorage.getItem(HOOK_LAST_KEY) || "null");
+      if (last && last.at) {
+        const input = document.getElementById("omni-hook-sample-path");
+        if (input && !input.value && last.file_path && last.file_path !== "/data/media") {
+          input.value = last.file_path;
+        }
+        const timeStr = last.at.replace("T", " ").slice(0, 19);
+        renderHookBadge(Boolean(last.ok), last.ok ? `OK (${timeStr})` : `Failed (${timeStr})`, last.file_path || "", !last.ok);
+      }
+    } catch (_) {}
   });
 })();
 </script>

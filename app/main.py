@@ -35,6 +35,10 @@ try:
             _conn.execute(_sa_text("ALTER TABLE media_items ADD COLUMN root_folder VARCHAR"))
         if "monitored_seasons" not in _cols:
             _conn.execute(_sa_text("ALTER TABLE media_items ADD COLUMN monitored_seasons TEXT DEFAULT '[]'"))
+        if "tmdb_id" not in _cols:
+            _conn.execute(_sa_text("ALTER TABLE media_items ADD COLUMN tmdb_id VARCHAR"))
+        if "imdb_id" not in _cols:
+            _conn.execute(_sa_text("ALTER TABLE media_items ADD COLUMN imdb_id VARCHAR"))
 except Exception:
     pass
 templates = Jinja2Templates(directory="app/templates")
@@ -2770,6 +2774,13 @@ def api_delete_preroll(schedule_id: int):
         raise HTTPException(status_code=404, detail="Schedule not found")
     return {"ok": True, "deleted_id": schedule_id}
 
+
+
+@app.post("/api/posters/match-ids")
+async def api_match_tmdb_imdb_posters(db: Session = Depends(get_db)):
+    from .services import match_ids_and_fallback_posters
+    matched = await match_ids_and_fallback_posters(db)
+    return {"ok": True, "updated": matched}
 
 @app.get("/api/prerolls/active-paths")
 def api_active_prerolls(target_date: str | None = None):

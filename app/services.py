@@ -507,6 +507,120 @@ async def _fetch_public_poster(title: str, year: int | None, media_type: str, cl
         pass
     return ""
 
+
+async def _resolve_tmdb_imdb_poster(item, cfg: dict, client: httpx.AsyncClient) -> tuple[str | None, str | None, str]:
+    tmdb_key = (cfg.get("tmdb_api_key") or "").strip()
+    ext = (item.external_id or "").strip()
+    imdb_id = (item.imdb_id or "").strip()
+    tmdb_id = (item.tmdb_id or "").strip()
+
+    if not imdb_id and ext.startswith("tt"):
+        imdb_id = ext
+    if not tmdb_id and ext.isdigit():
+        tmdb_id = ext
+
+    if tmdb_key:
+        try:
+            if imdb_id and not tmdb_id:
+                r = await client.get(
+                    f"https://api.themoviedb.org/3/find/{imdb_id}",
+                    params={"api_key": tmdb_key, "external_source": "imdb_id"},
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    pool = (data.get("movie_results") or []) + (data.get("tv_results") or [])
+                    if pool:
+                        tmdb_id = str(pool[0].get("id") or "")
+                        p = pool[0].get("poster_path")
+                        if p:
+                            return tmdb_id or None, imdb_id or None, f"https://image.tmdb.org/t/p/w500{p}"
+            if tmdb_id:
+                kind = "tv" if (item.media_type or "").lower() == "tv" else "movie"
+                r = await client.get(
+                    f"https://api.themoviedb.org/3/{kind}/{tmdb_id}",
+                    params={"api_key": tmdb_key, "append_to_response": "external_ids"},
+                )
+                if r.status_code == 200:
+                    d = r.json()
+                    ext_ids = d.get("external_ids") or {}
+                    imdb_id = imdb_id or (ext_ids.get("imdb_id") or "")
+                    p = d.get("poster_path")
+                    if p:
+                        return tmdb_id, imdb_id or None, f"https://image.tmdb.org/t/p/w500{p}"
+            kind = "tv" if (item.media_type or "").lower() == "tv" else "movie"
+            params = {"api_key": tmdb_key, "query": item.title}
+            if item.year and kind == "movie":
+                params["year"] = item.year
+            r = await client.get(f"https://api.themoviedb.org/3/search/{kind}", params=params)
+            if r.status_code == 200:
+                results = r.json().get("results") or []
+                if results:
+                    top = results[0]
+                    tmdb_id = tmdb_id or str(top.get("id") or "")
+                    p = top.get("poster_path")
+                    if p:
+                        return tmdb_id or None, imdb_id or None, f"https://image.tmdb.org/t/p/w500{p}"
+        except Exception:
+            pass
+
+    if imdb_id:
+        try:
+            r = await client.get(f"https://v3.sg.media-imdb.com/suggestion/{imdb_id[0].lower()}/{imdb_id}.json")
+            if r.status_code == 200:
+                for entry in (r.json().get("d") or []):
+                    if entry.get("id") == imdb_id and (entry.get("i") or {}).get("imageUrl"):
+                        return tmdb_id or None, imdb_id, entry["i"]["imageUrl"]
+        except Exception:
+            pass
+
+    poster = await _fetch_public_poster(item.title, item.year, item.media_type or "movie", client)
+    return tmdb_id or None, imdb_id or None, poster
+
+
+async def match_ids_and_fallback_posters(db: Session, limit: int = 50) -> int:
+    import asyncio
+    cfg = get_settings(db)
+    candidates = [
+        item for item in db.query(MediaItem).all()
+        if not (item.poster_url and item.tmdb_id and item.imdb_id)
+    ][: max(1, int(limit or 50))]
+    if not candidates:
+        return 0
+
+    sem = asyncio.Semaphore(8)
+    updated = 0
+    timeout = httpx.Timeout(4.0, connect=2.0)
+
+    async def _worker(item, client):
+        nonlocal updated
+        async with sem:
+            try:
+                tmdb_id, imdb_id, poster = await asyncio.wait_for(
+                    _resolve_tmdb_imdb_poster(item, cfg, client), timeout=8.0
+                )
+            except Exception:
+                return
+            changed = False
+            if tmdb_id and not item.tmdb_id:
+                item.tmdb_id = tmdb_id
+                changed = True
+            if imdb_id and not item.imdb_id:
+                item.imdb_id = imdb_id
+                changed = True
+            if not item.poster_url and poster:
+                item.poster_url = poster
+                changed = True
+            if changed:
+                updated += 1
+
+    async with httpx.AsyncClient(verify=False, timeout=timeout) as client:
+        await asyncio.gather(*[_worker(it, client) for it in candidates])
+
+    if updated:
+        db.commit()
+    return updated
+
+
 async def sync_posters_from_plex(db: Session, min_id: int = 0) -> tuple[int, int]:
     """Matches OmniArr library items against Plex metadata to populate poster_url."""
     cfg = get_settings(db)
