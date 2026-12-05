@@ -3216,3 +3216,39 @@ def generate_preroll_mp4(
         })
 
     return str(out_path)
+
+
+import os as _pr_os
+import urllib.parse as _pr_parse
+import urllib.request as _pr_request
+
+
+def sync_prerolls_to_plex(target_date: str | None = None) -> dict:
+    plex_url = (_pr_os.environ.get("PLEX_URL") or _pr_os.environ.get("OMNIARR_PLEX_URL") or "").strip().rstrip("/")
+    plex_token = (_pr_os.environ.get("PLEX_TOKEN") or _pr_os.environ.get("OMNIARR_PLEX_TOKEN") or "").strip()
+    if not plex_url or not plex_token:
+        raise RuntimeError("PLEX_URL and PLEX_TOKEN must be set in the service environment")
+
+    active = resolve_active_prerolls(target_date)
+    preroll_str = active["plex_preroll_string"]
+
+    query = _pr_parse.urlencode({"cinemaTrailersPrerollID": preroll_str})
+    url = f"{plex_url}/:/prefs?{query}"
+    req = _pr_request.Request(
+        url,
+        method="PUT",
+        headers={
+            "X-Plex-Token": plex_token,
+            "Accept": "application/json",
+        },
+    )
+    with _pr_request.urlopen(req, timeout=15) as resp:
+        status = resp.status
+
+    return {
+        "ok": True,
+        "plex_status": status,
+        "date": active["date"],
+        "paths": active["paths"],
+        "plex_preroll_string": preroll_str,
+    }

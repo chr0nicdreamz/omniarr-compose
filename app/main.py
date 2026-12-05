@@ -2859,3 +2859,67 @@ def api_create_preroll_folder(payload: _PrerollFolderCreatePayload):
     base = _PrFolderPath("/mnt/plex_e/Prerolls").resolve()
     rel = "" if target == base else str(target.relative_to(base))
     return {"ok": True, "rel_path": rel, "full_path": str(target)}
+
+
+from .services import sync_prerolls_to_plex as _pr_sync_plex
+
+
+@app.post("/api/prerolls/sync-plex")
+def api_sync_prerolls_to_plex(target_date: str | None = None):
+    try:
+        return _pr_sync_plex(target_date)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+from pathlib import Path as _PrFsPath
+from fastapi import Query as _PrFsQuery
+
+
+@app.get("/api/prerolls/browse-fs")
+def api_browse_preroll_fs(path: str = _PrFsQuery(default="")):
+    candidates = [
+        _PrFsPath("/mnt/plex_e/Prerolls"),
+        _PrFsPath("/mnt"),
+        _PrFsPath("/media"),
+        _PrFsPath("/volume1"),
+        _PrFsPath("/volume2"),
+        _PrFsPath("/volume3"),
+        _PrFsPath("/opt"),
+        _PrFsPath("/"),
+    ]
+    drives = [{"name": str(p), "path": str(p)} for p in candidates if p.exists()]
+
+    raw = (path or "").strip()
+    if not raw:
+        target = _PrFsPath("/mnt/plex_e/Prerolls") if _PrFsPath("/mnt/plex_e/Prerolls").exists() else _PrFsPath("/")
+    else:
+        target = _PrFsPath(raw).resolve()
+
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(status_code=400, detail="Directory does not exist")
+
+    parent_path = str(target.parent) if str(target) != "/" else None
+    dirs = []
+    mp4s = []
+    try:
+        for entry in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+            if entry.name.startswith("."):
+                continue
+            try:
+                if entry.is_dir():
+                    dirs.append({"name": entry.name, "path": str(entry)})
+                elif entry.is_file() and entry.suffix.lower() == ".mp4":
+                    mp4s.append(str(entry))
+            except PermissionError:
+                continue
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    return {
+        "current_path": str(target),
+        "parent_path": parent_path,
+        "drives": drives,
+        "folders": dirs,
+        "mp4_files": mp4s,
+    }

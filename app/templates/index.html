@@ -72,6 +72,176 @@ function prUseCurrentFolderClips() {
   }
 }
 
+
+async function syncPrerollsToPlex() {
+  const statusEl = document.getElementById("prSyncStatus");
+  if (statusEl) statusEl.textContent = "Syncing active pre-rolls to Plex...";
+  try {
+    const res = await fetch("/api/prerolls/sync-plex", { method: "POST" });
+    const data = await res.json();
+    if (statusEl) {
+      statusEl.textContent = data.ok
+        ? `Synced to Plex (${data.plex_status}): ${data.plex_preroll_string || "(cleared)"}`
+        : `Sync failed: ${data.detail || "Unknown error"}`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Sync error: ${err}`;
+  }
+}
+
+
+let prFsCurrentPath = "";
+let prFsParentPath = null;
+let prFsMp4s = [];
+
+async function prToggleFsBrowser(forceOpen = null) {
+  const picker = document.getElementById("prFsPicker");
+  if (!picker) return;
+  const shouldOpen = forceOpen === null ? (picker.style.display === "none") : Boolean(forceOpen);
+  picker.style.display = shouldOpen ? "block" : "none";
+  if (shouldOpen) {
+    const startPath = (document.getElementById("prPaths")?.value || "").split(";")[0].trim();
+    const cleanDir = startPath.endsWith(".mp4") ? startPath.replace(/\/[^/]+$/, "") : startPath;
+    await prFsLoad(cleanDir);
+  }
+}
+
+async function prFsLoad(targetPath = "") {
+  const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
+  const res = await fetch(`/api/prerolls/browse-fs${q}`);
+  const data = await res.json();
+  if (!res.ok) {
+    const entriesEl = document.getElementById("prFsEntries");
+    if (entriesEl) entriesEl.innerHTML = `<span style="color:#f87171; font-size:0.82rem;">${data.detail || "Unable to open path"}</span>`;
+    return;
+  }
+
+  prFsCurrentPath = data.current_path;
+  prFsParentPath = data.parent_path;
+  prFsMp4s = data.mp4_files || [];
+
+  const curEl = document.getElementById("prFsCurPath");
+  if (curEl) curEl.textContent = `${prFsCurrentPath} (${prFsMp4s.length} .mp4)`;
+
+  const drivesEl = document.getElementById("prFsDrives");
+  if (drivesEl) {
+    drivesEl.innerHTML = (data.drives || [])
+      .map(d => `<button type="button" class="pr-del-btn" style="background:#1d294a; color:#93c5fd; border-color:#354b7d; margin-left:0;" onclick="prFsLoad('${d.path.replace(/'/g, "\'")}')">${d.name}</button>`)
+      .join("");
+  }
+
+  const entriesEl = document.getElementById("prFsEntries");
+  if (entriesEl) {
+    const dirBtns = (data.folders || []).map(
+      f => `<button type="button" class="pr-del-btn" style="background:#18213b; color:#e5e9f5; border-color:#324168; margin-left:0;" onclick="prFsLoad('${f.path.replace(/'/g, "\'")}')">[Dir] ${f.name}</button>`
+    );
+    const mp4Btns = prFsMp4s.map(
+      mp4 => `<button type="button" class="pr-del-btn" style="background:#1a2234; color:#a5f3fc; border-color:#2b3d5c; margin-left:0;" onclick="prFsPickFile('${mp4.replace(/'/g, "\'")}')">${mp4.split("/").pop()}</button>`
+    );
+    entriesEl.innerHTML = [...dirBtns, ...mp4Btns].join("") || '<span style="color:#7d8fb3; font-size:0.82rem;">No subfolders or .mp4 files here.</span>';
+  }
+}
+
+function prFsUp() {
+  if (prFsParentPath) prFsLoad(prFsParentPath);
+}
+
+function prFsPickFile(filePath) {
+  const input = document.getElementById("prPaths");
+  if (!input) return;
+  const existing = input.value.split(";").map(s => s.trim()).filter(Boolean);
+  if (!existing.includes(filePath)) existing.push(filePath);
+  input.value = existing.join(";");
+}
+
+function prFsSelectFolder() {
+  const input = document.getElementById("prPaths");
+  if (!input) return;
+  input.value = prFsMp4s.length > 0 ? prFsMp4s.join(";") : prFsCurrentPath;
+  prToggleFsBrowser(false);
+}
+
+
+window.prToggleFsBrowser = async function(forceOpen = null) {
+  const picker = document.getElementById("prFsPicker");
+  if (!picker) return;
+  const isHidden = window.getComputedStyle(picker).display === "none";
+  const shouldOpen = forceOpen === null ? isHidden : Boolean(forceOpen);
+  picker.style.display = shouldOpen ? "block" : "none";
+  if (shouldOpen) {
+    const curVal = (document.getElementById("prPaths")?.value || "").split(";")[0].trim();
+    const startDir = curVal.endsWith(".mp4") ? curVal.replace(/\/[^/]+$/, "") : curVal;
+    await window.prFsLoad(startDir);
+  }
+};
+
+window.prFsLoad = async function(targetPath = "") {
+  const entriesEl = document.getElementById("prFsEntries");
+  const curEl = document.getElementById("prFsCurPath");
+  if (entriesEl) entriesEl.innerHTML = '<span style="color:#9fb2df; font-size:0.82rem;">Loading folders...</span>';
+  try {
+    const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
+    const res = await fetch(`/api/prerolls/browse-fs${q}`);
+    const data = await res.json();
+    if (!res.ok) {
+      if (entriesEl) entriesEl.innerHTML = `<span style="color:#f87171; font-size:0.82rem;">${data.detail || "Unable to open path"}</span>`;
+      return;
+    }
+    prFsCurrentPath = data.current_path || "";
+    prFsParentPath = data.parent_path || null;
+    prFsMp4s = Array.isArray(data.mp4_files) ? data.mp4_files : [];
+    if (curEl) curEl.textContent = `${prFsCurrentPath} (${prFsMp4s.length} .mp4)`;
+
+    const drivesEl = document.getElementById("prFsDrives");
+    if (drivesEl) {
+      drivesEl.innerHTML = (data.drives || [])
+        .map(d => `<button type="button" class="pr-del-btn" style="background:#1d294a; color:#93c5fd; border-color:#354b7d; margin-left:0;" data-fs-path="${encodeURIComponent(d.path)}" onclick="prFsLoad(decodeURIComponent(this.dataset.fsPath))">${d.name}</button>`)
+        .join("");
+    }
+    if (entriesEl) {
+      const dirBtns = (data.folders || []).map(
+        f => `<button type="button" class="pr-del-btn" style="background:#18213b; color:#e5e9f5; border-color:#324168; margin-left:0;" data-fs-path="${encodeURIComponent(f.path)}" onclick="prFsLoad(decodeURIComponent(this.dataset.fsPath))">[Dir] ${f.name}</button>`
+      );
+      const mp4Btns = prFsMp4s.map(
+        mp4 => `<button type="button" class="pr-del-btn" style="background:#1a2234; color:#a5f3fc; border-color:#2b3d5c; margin-left:0;" data-mp4-path="${encodeURIComponent(mp4)}" onclick="prFsPickFile(decodeURIComponent(this.dataset.mp4Path))">${mp4.split("/").pop()}</button>`
+      );
+      entriesEl.innerHTML = [...dirBtns, ...mp4Btns].join("") || '<span style="color:#7d8fb3; font-size:0.82rem;">No subfolders or .mp4 files here.</span>';
+    }
+  } catch (err) {
+    if (entriesEl) entriesEl.innerHTML = `<span style="color:#f87171; font-size:0.82rem;">Error: ${err}</span>`;
+  }
+};
+
+
+document.addEventListener("DOMContentLoaded", function() {
+  const btn = document.getElementById("prBrowseFsBtn");
+  const picker = document.getElementById("prFsPicker");
+  if (btn && picker) {
+    btn.addEventListener("click", function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      const hidden = window.getComputedStyle(picker).display === "none";
+      picker.style.display = hidden ? "block" : "none";
+      if (hidden && typeof window.prFsLoad === "function") {
+        window.prFsLoad("");
+      } else if (hidden) {
+        const entriesEl = document.getElementById("prFsEntries");
+        fetch("/api/prerolls/browse-fs")
+          .then(r => r.json())
+          .then(d => {
+            if (entriesEl) {
+              const items = [...(d.drives || []).map(x => x.path), ...(d.folders || []).map(x => x.path)];
+              entriesEl.textContent = items.join(" | ") || d.current_path || "Opened";
+            }
+          })
+          .catch(err => {
+            if (entriesEl) entriesEl.textContent = String(err);
+          });
+      }
+    });
+  }
+});
+
 </script>
 <style>
     .media-card-row { content-visibility: auto; contain-intrinsic-size: 72px; }
@@ -119,7 +289,7 @@ function prUseCurrentFolderClips() {
                         🖼 Sync Plex Posters
                     </button>
                 </form>
-                <button type="button" onclick="triggerRematchAllPosters()" title="Clear all cached posters and re-match the entire library" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs font-medium text-amber-300">
+                <button type="button" class="pr-btn" onclick="triggerRematchAllPosters()" title="Clear all cached posters and re-match the entire library" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs font-medium text-amber-300">
                     🔄 Rematch All
                 </button>
                 <form action="/scan-now" method="post">
@@ -151,7 +321,7 @@ function prUseCurrentFolderClips() {
                     <a href="/?tab=settings&section=connect" class="underline hover:text-white">4. Copy API Key to Seerr</a>
                 </div>
             </div>
-            <button type="button" onclick="document.getElementById('onboarding-banner').remove()" class="text-slate-400 hover:text-white underline">Dismiss</button>
+            <button type="button" class="pr-btn" onclick="document.getElementById('onboarding-banner').remove()" class="text-slate-400 hover:text-white underline">Dismiss</button>
         </div>
         {% endif %}
 
@@ -272,7 +442,7 @@ function prUseCurrentFolderClips() {
                         {% endif %}
 
                         {% if ep_count %}
-                        <button type="button" onclick="toggleEpisodes({{ item.id }})"
+                        <button type="button" class="pr-btn" onclick="toggleEpisodes({{ item.id }})"
                                 class="mt-2 inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 font-medium">
                             <span>▾ {{ ep_count }} Grabbed Ep{{ 's' if ep_count != 1 }}</span>
                         </button>
@@ -302,7 +472,7 @@ function prUseCurrentFolderClips() {
                             </button>
                             {% endif %}
                             {% if item.status == 'downloading' %}
-                            <button type="button" onclick="forceImportCard(this, {{ item.id }})"
+                            <button type="button" class="pr-btn" onclick="forceImportCard(this, {{ item.id }})"
                                     title="Import completed torrent into library now"
                                     class="bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 px-2 py-1 rounded text-xs font-medium transition">
                                 ⬇ Import
@@ -339,7 +509,7 @@ function prUseCurrentFolderClips() {
                 <div class="flex flex-wrap gap-2">
                     <input id="quick-add-input" type="text" placeholder="Type a movie or TV show name..."
                            class="flex-1 min-w-[220px] bg-slate-800 border border-slate-700 rounded-lg px-3.5 py-2 text-sm">
-                    <button type="button" onclick="openRequestModalFromQuick()"
+                    <button type="button" class="pr-btn" onclick="openRequestModalFromQuick()"
                             class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-lg text-sm font-medium">
                         Search &amp; Request
                     </button>
@@ -358,7 +528,7 @@ function prUseCurrentFolderClips() {
                     <div class="md:col-span-2 flex gap-2">
                         <input id="import-folder-path" type="text" placeholder="/mnt/plex_movies or /mnt/plex_tv"
                                class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono">
-                        <button type="button" onclick="openFolderBrowser('import-folder-path')"
+                        <button type="button" class="pr-btn" onclick="openFolderBrowser('import-folder-path')"
                                 class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded-lg text-xs font-medium">
                             📁 Browse
                         </button>
@@ -367,7 +537,7 @@ function prUseCurrentFolderClips() {
                         <option value="movie">Movies</option>
                         <option value="tv">TV Shows</option>
                     </select>
-                    <button type="button" onclick="runFolderImport()"
+                    <button type="button" class="pr-btn" onclick="runFolderImport()"
                             class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded-lg text-sm font-medium">
                         ▶ Import Folder
                     </button>
@@ -415,7 +585,7 @@ function prUseCurrentFolderClips() {
                         <h3 id="req-modal-heading" class="text-base font-bold text-indigo-300">Request Media</h3>
                         <p class="text-xs text-slate-400">Choose seasons, quality profile, and destination root folder</p>
                     </div>
-                    <button type="button" onclick="closeRequestModal()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
+                    <button type="button" class="pr-btn" onclick="closeRequestModal()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
                 </div>
 
                 <div class="p-5 overflow-y-auto space-y-5 text-xs">
@@ -448,11 +618,11 @@ function prUseCurrentFolderClips() {
                         <div class="flex items-center justify-between">
                             <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Seasons</span>
                             <div class="flex items-center gap-2">
-                                <button type="button" onclick="toggleAllRequestSeasons(true)" class="text-[11px] text-indigo-400 hover:text-indigo-300">Select All</button>
+                                <button type="button" class="pr-btn" onclick="toggleAllRequestSeasons(true)" class="text-[11px] text-indigo-400 hover:text-indigo-300">Select All</button>
                                 <span class="text-slate-600">|</span>
-                                <button type="button" onclick="toggleAllRequestSeasons(false)" class="text-[11px] text-slate-400 hover:text-slate-300">Clear</button>
+                                <button type="button" class="pr-btn" onclick="toggleAllRequestSeasons(false)" class="text-[11px] text-slate-400 hover:text-slate-300">Clear</button>
                                 <span class="text-slate-600">|</span>
-                                <button type="button" onclick="addManualSeasonRow()" class="text-[11px] text-emerald-400 hover:text-emerald-300">+ Season</button>
+                                <button type="button" class="pr-btn" onclick="addManualSeasonRow()" class="text-[11px] text-emerald-400 hover:text-emerald-300">+ Season</button>
                             </div>
                         </div>
                         <div id="req-seasons-list" class="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 max-h-56 overflow-y-auto">
@@ -486,7 +656,7 @@ function prUseCurrentFolderClips() {
                 </div>
 
                 <div class="px-5 py-3.5 border-t border-slate-800 bg-slate-950/60 flex items-center justify-end gap-2.5">
-                    <button type="button" onclick="closeRequestModal()" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-xs font-medium text-slate-200">Cancel</button>
+                    <button type="button" class="pr-btn" onclick="closeRequestModal()" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-xs font-medium text-slate-200">Cancel</button>
                     <button type="submit" id="req-submit-btn" class="bg-indigo-600 hover:bg-indigo-500 px-5 py-2 rounded-lg text-xs font-semibold text-white shadow">Request &amp; Search</button>
                 </div>
             </form>
@@ -722,6 +892,10 @@ function prUseCurrentFolderClips() {
     <div id="prFolderItems" style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;"></div>
   </div>
 
+
+
+
+
 </section>
 
         <!-- HOME OVERVIEW: TV SHOWS (WHAT YOU HAVE vs WANTED) -->
@@ -846,22 +1020,22 @@ function prUseCurrentFolderClips() {
                     <div class="flex flex-wrap items-center gap-2">
                         <input id="hist30-search" type="text" oninput="renderHistory30d()" placeholder="Filter title or query..."
                                class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500">
-                        <button type="button" onclick="loadHistory30d()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium">↻ Refresh</button>
+                        <button type="button" class="pr-btn" onclick="loadHistory30d()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium">↻ Refresh</button>
                     </div>
                 </div>
 
                 <!-- Category Filter Pills -->
                 <div class="flex flex-wrap items-center gap-2 mb-4 text-xs">
-                    <button type="button" onclick="setHist30Filter('all', this)" class="h30-pill px-3 py-1.5 rounded-full bg-indigo-600 text-white font-semibold">
+                    <button type="button" class="pr-btn" onclick="setHist30Filter('all', this)" class="h30-pill px-3 py-1.5 rounded-full bg-indigo-600 text-white font-semibold">
                         All (<span id="h30-cnt-all">0</span>)
                     </button>
-                    <button type="button" onclick="setHist30Filter('searched', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-sky-300 hover:bg-slate-700 font-medium">
+                    <button type="button" class="pr-btn" onclick="setHist30Filter('searched', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-sky-300 hover:bg-slate-700 font-medium">
                         🔎 Searched (<span id="h30-cnt-searched">0</span>)
                     </button>
-                    <button type="button" onclick="setHist30Filter('downloaded', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-emerald-300 hover:bg-slate-700 font-medium">
+                    <button type="button" class="pr-btn" onclick="setHist30Filter('downloaded', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-emerald-300 hover:bg-slate-700 font-medium">
                         ⬇️ Downloaded / Imported (<span id="h30-cnt-downloaded">0</span>)
                     </button>
-                    <button type="button" onclick="setHist30Filter('blacklisted', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-rose-300 hover:bg-slate-700 font-medium">
+                    <button type="button" class="pr-btn" onclick="setHist30Filter('blacklisted', this)" class="h30-pill px-3 py-1.5 rounded-full bg-slate-800 text-rose-300 hover:bg-slate-700 font-medium">
                         🚫 Blacklisted (<span id="h30-cnt-blacklisted">0</span>)
                     </button>
                 </div>
@@ -876,7 +1050,7 @@ function prUseCurrentFolderClips() {
                         <h2 class="text-base font-semibold text-indigo-300">Live qBittorrent Activity Queue</h2>
                         <p class="text-xs text-slate-400">Active &amp; completed torrents in category <span class="font-mono text-slate-300">{{ cfg.qbit_category }}</span></p>
                     </div>
-                    <button type="button" onclick="loadActivityTab()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs font-medium">↻ Refresh Queue</button>
+                    <button type="button" class="pr-btn" onclick="loadActivityTab()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs font-medium">↻ Refresh Queue</button>
                 </div>
                 <div id="activity-queue-box" class="text-xs text-slate-400">Loading qBittorrent queue...</div>
             </div>
@@ -888,7 +1062,7 @@ function prUseCurrentFolderClips() {
                         <h2 class="text-base font-semibold text-indigo-300">Manual Import Scanner</h2>
                         <p class="text-xs text-slate-400">Scan <span class="font-mono text-slate-300">{{ cfg.qbit_local_mount }}</span> for video files and map them to any library item</p>
                     </div>
-                    <button type="button" onclick="loadManualImportFiles()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 rounded text-xs font-medium text-white">Scan Download Mount</button>
+                    <button type="button" class="pr-btn" onclick="loadManualImportFiles()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 rounded text-xs font-medium text-white">Scan Download Mount</button>
                 </div>
                 <div id="manual-import-box" class="text-xs text-slate-400">Click <strong>Scan Download Mount</strong> to list files available for manual import.</div>
             </div>
@@ -922,7 +1096,7 @@ function prUseCurrentFolderClips() {
                     <button type="button" data-cal-status="available" onclick="setCalStatusFilter('available')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-emerald-300 hover:bg-slate-700">✓ Grabbed</button>
                     <button type="button" data-cal-status="upcoming" onclick="setCalStatusFilter('upcoming')" class="cal-status-btn px-2.5 py-1 rounded-full bg-slate-800 text-yellow-300 hover:bg-slate-700">🗓️ Upcoming</button>
                     <span class="mx-1 text-slate-700">|</span>
-                    <button type="button" onclick="syncCalendarNow()"
+                    <button type="button" class="pr-btn" onclick="syncCalendarNow()"
                             class="bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white shadow">
                         🔄 Sync Air Dates
                     </button>
@@ -947,7 +1121,7 @@ function prUseCurrentFolderClips() {
                         <a href="/media/{{ item.media_id }}" class="font-semibold text-slate-100 hover:text-rose-300">{{ item.title }}</a>
                         <span class="text-rose-300 font-mono text-[11px]">{{ item.subtitle.split(' • ')[0] }}</span>
                         {% if item.kind == 'tv' %}
-                        <button type="button" onclick="huntCalendarEp({{ item.id }}, this)"
+                        <button type="button" class="pr-btn" onclick="huntCalendarEp({{ item.id }}, this)"
                                 class="ml-1 bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold px-2 py-0.5 rounded">
                             🔎 Hunt
                         </button>
@@ -1000,7 +1174,7 @@ function prUseCurrentFolderClips() {
                                             {% if entry.has_file %}
                                             <span title="Grabbed / On Disk" class="text-[10px] font-bold text-emerald-300 bg-emerald-950/90 border border-emerald-600/50 px-1.5 rounded">✓</span>
                                             {% elif pill_state == 'missing' and not is_movie %}
-                                            <button type="button" onclick="huntCalendarEp({{ entry.id }}, this)" title="Hunt Episode Now"
+                                            <button type="button" class="pr-btn" onclick="huntCalendarEp({{ entry.id }}, this)" title="Hunt Episode Now"
                                                     class="shrink-0 bg-rose-600 hover:bg-rose-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded">
                                                 Hunt
                                             </button>
@@ -1066,10 +1240,10 @@ function prUseCurrentFolderClips() {
                 </div>
                 <p class="text-xs text-slate-400">Install curated regex scoring rules to prioritize HDR10/Dolby Vision, Atmos, and HEVC/AV1 while blocking CAM/TS/hardcoded-sub releases.</p>
                 <div class="flex flex-wrap gap-2 text-xs">
-                    <button type="button" onclick="installTrashPreset('4k_hdr_atmos')" class="bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-purple-200 px-3 py-1.5 rounded-lg font-medium">+ 4K HDR10 / DV + Atmos</button>
-                    <button type="button" onclick="installTrashPreset('balanced_1080p_hevc')" class="bg-sky-950/70 hover:bg-sky-900/70 border border-sky-500/40 text-sky-200 px-3 py-1.5 rounded-lg font-medium">+ Balanced 1080p HEVC/x265</button>
-                    <button type="button" onclick="installTrashPreset('block_cam_hc')" class="bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 px-3 py-1.5 rounded-lg font-medium">+ Block CAM / TS / Hardcoded Subs</button>
-                    <button type="button" onclick="installTrashPreset('prefer_proper_repack')" class="bg-emerald-950/70 hover:bg-emerald-900/70 border border-emerald-500/40 text-emerald-200 px-3 py-1.5 rounded-lg font-medium">+ Prefer Proper / Repack</button>
+                    <button type="button" class="pr-btn" onclick="installTrashPreset('4k_hdr_atmos')" class="bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-purple-200 px-3 py-1.5 rounded-lg font-medium">+ 4K HDR10 / DV + Atmos</button>
+                    <button type="button" class="pr-btn" onclick="installTrashPreset('balanced_1080p_hevc')" class="bg-sky-950/70 hover:bg-sky-900/70 border border-sky-500/40 text-sky-200 px-3 py-1.5 rounded-lg font-medium">+ Balanced 1080p HEVC/x265</button>
+                    <button type="button" class="pr-btn" onclick="installTrashPreset('block_cam_hc')" class="bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 px-3 py-1.5 rounded-lg font-medium">+ Block CAM / TS / Hardcoded Subs</button>
+                    <button type="button" class="pr-btn" onclick="installTrashPreset('prefer_proper_repack')" class="bg-emerald-950/70 hover:bg-emerald-900/70 border border-emerald-500/40 text-emerald-200 px-3 py-1.5 rounded-lg font-medium">+ Prefer Proper / Repack</button>
                 </div>
             </div>
             <div class="grid md:grid-cols-2 gap-6">
@@ -1182,7 +1356,7 @@ function prUseCurrentFolderClips() {
                     <div class="flex gap-2">
                         <input type="text" id="root-path-input" name="path" required placeholder="Click Browse Drives or type comma-separated paths..."
                                class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
-                        <button type="button" onclick="openFolderBrowser()"
+                        <button type="button" class="pr-btn" onclick="openFolderBrowser()"
                                 class="bg-slate-700 hover:bg-slate-600 border border-slate-600 px-3 py-2 rounded text-xs font-semibold text-indigo-300 whitespace-nowrap">
                             📂 Browse Drives
                         </button>
@@ -1315,7 +1489,7 @@ function prUseCurrentFolderClips() {
                 <div class="border-t border-slate-800 pt-4 mt-2 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <h3 class="text-sm font-bold text-indigo-300">🤖 Automated Hunting &amp; Quality Cutoff Upgrades</h3>
-                        <button type="button" onclick="runAutomationNow(this)" class="bg-emerald-600/20 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 px-3 py-1 rounded text-xs font-semibold">⚡ Run Hunt Now</button>
+                        <button type="button" class="pr-btn" onclick="runAutomationNow(this)" class="bg-emerald-600/20 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 px-3 py-1 rounded text-xs font-semibold">⚡ Run Hunt Now</button>
                     </div>
                     <div class="grid sm:grid-cols-2 gap-3 text-xs">
                         <label class="flex items-center gap-2.5 bg-slate-950 border border-slate-800 rounded-lg p-3 cursor-pointer">
@@ -1374,7 +1548,7 @@ function prUseCurrentFolderClips() {
                 <input type="hidden" name="section" value="indexers">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-2">
                     <h2 class="text-lg font-semibold text-indigo-300">Prowlarr Connection</h2>
-                    <button type="button" onclick="testConn('prowlarr')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Prowlarr</button>
+                    <button type="button" class="pr-btn" onclick="testConn('prowlarr')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Prowlarr</button>
                 </div>
                 <div id="test-prowlarr" class="text-xs text-slate-400"></div>
                 <div class="grid sm:grid-cols-2 gap-4">
@@ -1414,7 +1588,7 @@ function prUseCurrentFolderClips() {
             <input type="hidden" name="section" value="clients">
             <div class="flex justify-between items-center border-b border-slate-800 pb-2">
                 <h2 class="text-lg font-semibold text-indigo-300">qBittorrent & Remote Path Mappings</h2>
-                <button type="button" onclick="testConn('qbittorrent')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test qBittorrent</button>
+                <button type="button" class="pr-btn" onclick="testConn('qbittorrent')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test qBittorrent</button>
             </div>
             <div id="test-qbittorrent" class="text-xs text-slate-400"></div>
             <div class="grid sm:grid-cols-2 gap-4">
@@ -1460,7 +1634,7 @@ function prUseCurrentFolderClips() {
             <div>
                 <div class="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                     <h2 class="text-lg font-semibold text-indigo-300">Plex Media Server</h2>
-                    <button type="button" onclick="testConn('plex')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Plex</button>
+                    <button type="button" class="pr-btn" onclick="testConn('plex')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Plex</button>
                 </div>
                 <div id="test-plex" class="text-xs text-slate-400 mb-2"></div>
                 <div class="grid sm:grid-cols-2 gap-4">
@@ -1472,7 +1646,7 @@ function prUseCurrentFolderClips() {
                         <label class="block text-xs text-slate-400 mb-1">X-Plex-Token</label>
                         <div class="flex gap-1.5">
                             <input type="password" id="input-plex-token" name="plex_token" value="{{ cfg.plex_token }}" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
-                            <button type="button" onclick="toggleSecret('input-plex-token')" title="Show/Hide Token"
+                            <button type="button" class="pr-btn" onclick="toggleSecret('input-plex-token')" title="Show/Hide Token"
                                     class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 rounded text-xs text-slate-300">👁</button>
                         </div>
                     </div>
@@ -1487,7 +1661,7 @@ function prUseCurrentFolderClips() {
             <div class="border-t border-slate-800 pt-5">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                     <h2 class="text-lg font-semibold text-indigo-300">Jellyfin Media Server</h2>
-                    <button type="button" onclick="testConn('jellyfin')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Jellyfin</button>
+                    <button type="button" class="pr-btn" onclick="testConn('jellyfin')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Jellyfin</button>
                 </div>
                 <div id="test-jellyfin" class="text-xs text-slate-400 mb-2"></div>
                 <div class="grid sm:grid-cols-2 gap-4">
@@ -1499,7 +1673,7 @@ function prUseCurrentFolderClips() {
                         <label class="block text-xs text-slate-400 mb-1">Jellyfin API Key</label>
                         <div class="flex gap-1.5">
                             <input type="password" id="input-jellyfin-key" name="jellyfin_api_key" value="{{ cfg.jellyfin_api_key }}" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
-                            <button type="button" onclick="toggleSecret('input-jellyfin-key')" title="Show/Hide Key"
+                            <button type="button" class="pr-btn" onclick="toggleSecret('input-jellyfin-key')" title="Show/Hide Key"
                                     class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 rounded text-xs text-slate-300">👁</button>
                         </div>
                     </div>
@@ -1513,7 +1687,7 @@ function prUseCurrentFolderClips() {
             <div class="border-t border-slate-800 pt-5">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                     <h2 class="text-lg font-semibold text-indigo-300">Emby Media Server</h2>
-                    <button type="button" onclick="testConn('emby')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Emby</button>
+                    <button type="button" class="pr-btn" onclick="testConn('emby')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1 rounded text-xs">Test Emby</button>
                 </div>
                 <div id="test-emby" class="text-xs text-slate-400 mb-2"></div>
                 <div class="grid sm:grid-cols-2 gap-4">
@@ -1525,7 +1699,7 @@ function prUseCurrentFolderClips() {
                         <label class="block text-xs text-slate-400 mb-1">Emby API Key</label>
                         <div class="flex gap-1.5">
                             <input type="password" id="input-emby-key" name="emby_api_key" value="{{ cfg.emby_api_key }}" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
-                            <button type="button" onclick="toggleSecret('input-emby-key')" title="Show/Hide Key"
+                            <button type="button" class="pr-btn" onclick="toggleSecret('input-emby-key')" title="Show/Hide Key"
                                     class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 rounded text-xs text-slate-300">👁</button>
                         </div>
                     </div>
@@ -1565,11 +1739,11 @@ function prUseCurrentFolderClips() {
                         <div class="relative flex-1 min-w-[220px]">
                             <input id="omniarr-api-key-input" type="password" name="omniarr_api_key" value="{{ cfg.omniarr_api_key }}"
                                    class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 pr-9 text-sm font-mono">
-                            <button type="button" onclick="const inp=document.getElementById('omniarr-api-key-input'); inp.type = inp.type === 'password' ? 'text' : 'password';"
+                            <button type="button" class="pr-btn" onclick="const inp=document.getElementById('omniarr-api-key-input'); inp.type = inp.type === 'password' ? 'text' : 'password';"
                                     title="Show / Hide API Key"
                                     class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 text-xs">👁</button>
                         </div>
-                        <button type="button" onclick="const el=document.getElementById('omniarr-api-key-input'); const orig=el.type; el.type='text'; el.select(); document.execCommand('copy'); el.type=orig; window.getSelection().removeAllRanges(); this.textContent='✓ Copied'; setTimeout(()=>this.textContent='📋 Copy', 1500);"
+                        <button type="button" class="pr-btn" onclick="const el=document.getElementById('omniarr-api-key-input'); const orig=el.type; el.type='text'; el.select(); document.execCommand('copy'); el.type=orig; window.getSelection().removeAllRanges(); this.textContent='✓ Copied'; setTimeout(()=>this.textContent='📋 Copy', 1500);"
                                 class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded text-xs font-medium text-slate-200 whitespace-nowrap">📋 Copy</button>
                         <button type="submit" formaction="/api/settings/rotate-key" formmethod="post"
                                 onclick="return confirm('Generate a brand-new OmniArr API Key? Any connected apps like Seerr will need the updated key.');"
@@ -1577,7 +1751,7 @@ function prUseCurrentFolderClips() {
                     </div>
                     <p class="text-[11px] text-slate-500 mt-1.5">Paste your own custom key and click Save below, or click <strong>↻ Rotate Key</strong> to generate a new 32-character token immediately.</p>
                     <div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-800/80">
-                        <button type="button" onclick="copySeerrBundle(this)"
+                        <button type="button" class="pr-btn" onclick="copySeerrBundle(this)"
                                 class="bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 px-3 py-1.5 rounded text-xs font-medium">
                             📋 Copy Seerr Connection Info
                         </button>
@@ -1661,7 +1835,7 @@ function prUseCurrentFolderClips() {
                         <input type="url" name="post_import_webhook_url" value="{{ cfg.post_import_webhook_url or '' }}" placeholder="http://..." class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm font-mono">
                     </div>
                     <div class="md:col-span-2 flex flex-wrap items-center gap-3 pt-1">
-                        <button type="button" onclick="omniTestHooks()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
+                        <button type="button" class="pr-btn" onclick="omniTestHooks()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
                             ⚡ Test Post-Import Hooks
                         </button>
                         <span id="omni-hooks-test-out" class="text-xs font-mono text-slate-400"></span>
@@ -1703,13 +1877,13 @@ function prUseCurrentFolderClips() {
                         <input type="number" name="wanted_page_size" value="{{ cfg.wanted_page_size or 50 }}" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm">
                     </div>
                     <div class="md:col-span-2 flex flex-wrap items-center gap-2 pt-1">
-                        <button type="button" onclick="omniLoadWantedCutoff('wanted')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
+                        <button type="button" class="pr-btn" onclick="omniLoadWantedCutoff('wanted')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded text-xs font-medium">
                             View Wanted
                         </button>
-                        <button type="button" onclick="omniLoadWantedCutoff('cutoff')" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 px-3 py-1.5 rounded text-xs font-medium">
+                        <button type="button" class="pr-btn" onclick="omniLoadWantedCutoff('cutoff')" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 px-3 py-1.5 rounded text-xs font-medium">
                             View Cutoff Unmet
                         </button>
-                        <button type="button" onclick="omniSearchCutoffUpgrades()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-semibold">
+                        <button type="button" class="pr-btn" onclick="omniSearchCutoffUpgrades()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded text-xs font-semibold">
                             ⚡ Search Cutoff Upgrades
                         </button>
                         <span id="omni-wanted-cutoff-meta" class="text-xs text-slate-400 ml-1"></span>
@@ -1777,7 +1951,7 @@ function prUseCurrentFolderClips() {
                     <div class="flex flex-wrap items-center gap-2">
                         <input type="file" id="restoreSettingsFile" accept=".json,application/json"
                                class="text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700">
-                        <button type="button" onclick="restoreSettingsJson()"
+                        <button type="button" class="pr-btn" onclick="restoreSettingsJson()"
                                 class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium">
                             📥 Restore Settings
                         </button>
@@ -1789,7 +1963,7 @@ function prUseCurrentFolderClips() {
                     <div class="flex flex-wrap items-center gap-2">
                         <input type="file" id="restoreDbFile" accept=".db,application/octet-stream"
                                class="text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700">
-                        <button type="button" onclick="restoreDatabaseFile()"
+                        <button type="button" class="pr-btn" onclick="restoreDatabaseFile()"
                                 class="bg-amber-700/40 hover:bg-amber-700/60 border border-amber-500/40 text-amber-200 px-3 py-1.5 rounded-lg text-xs font-medium">
                             ♻️ Restore DB
                         </button>
@@ -1833,7 +2007,7 @@ function prUseCurrentFolderClips() {
                         <h2 class="text-lg font-semibold text-indigo-300">Audit Trail &amp; Activity History</h2>
                         <p class="text-xs text-slate-400">Recent grabs, imports, cross-drive folder moves, disk scans, and blacklisted releases</p>
                     </div>
-                    <button type="button" onclick="loadHistoryAndLogs()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs">↻ Refresh</button>
+                    <button type="button" class="pr-btn" onclick="loadHistoryAndLogs()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded text-xs">↻ Refresh</button>
                 </div>
                 <div id="history-events-box" class="text-xs text-slate-400">Loading history events...</div>
             </div>
@@ -1841,7 +2015,7 @@ function prUseCurrentFolderClips() {
             <div class="bg-slate-900 border border-slate-800 p-5 rounded-lg">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-3 mb-3">
                     <h2 class="text-base font-semibold text-emerald-300">Live Service Logs (journalctl -u omniarr)</h2>
-                    <button type="button" onclick="loadHistoryAndLogs()" class="text-xs text-slate-400 hover:text-white">Reload Tail</button>
+                    <button type="button" class="pr-btn" onclick="loadHistoryAndLogs()" class="text-xs text-slate-400 hover:text-white">Reload Tail</button>
                 </div>
                 <pre id="system-logs-pre" class="bg-slate-950 border border-slate-800 rounded-lg p-3.5 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-96 whitespace-pre-wrap">Loading service logs...</pre>
             </div>
@@ -1859,8 +2033,8 @@ function prUseCurrentFolderClips() {
                 <div class="flex items-center gap-2">
                     <input id="ms-custom-query" type="text" placeholder="Custom search override (e.g. S01E01)..."
                            class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 w-56">
-                    <button type="button" onclick="runManualSearchQuery()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1 rounded text-xs font-medium">Search</button>
-                    <button type="button" onclick="closeManualSearch()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
+                    <button type="button" class="pr-btn" onclick="runManualSearchQuery()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1 rounded text-xs font-medium">Search</button>
+                    <button type="button" class="pr-btn" onclick="closeManualSearch()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
                 </div>
             </div>
             <div id="ms-modal-body" class="p-4 overflow-y-auto flex-1 text-xs">
@@ -1879,8 +2053,8 @@ function prUseCurrentFolderClips() {
             <option value="{{ rf.path }}">{{ rf.path }} ({{ rf.media_type }})</option>
             {% endfor %}
         </select>
-        <button type="button" onclick="executeBulkMove()" class="bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white">🚚 Move Selected</button>
-        <button type="button" onclick="clearBulkSelection()" class="text-xs text-slate-400 hover:text-slate-200 px-2">Clear</button>
+        <button type="button" class="pr-btn" onclick="executeBulkMove()" class="bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white">🚚 Move Selected</button>
+        <button type="button" class="pr-btn" onclick="clearBulkSelection()" class="text-xs text-slate-400 hover:text-slate-200 px-2">Clear</button>
     </div>
                 {% if active_tab == 'tautulli' %}
         <div class="space-y-6">
@@ -1893,7 +2067,7 @@ function prUseCurrentFolderClips() {
                     <a href="/?tab=settings&section=connect" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3.5 py-2 rounded-lg text-xs font-medium">
                         ⚙️ Connection Settings
                     </a>
-                    <button type="button" onclick="loadDedicatedTautulliTab()" class="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+                    <button type="button" class="pr-btn" onclick="loadDedicatedTautulliTab()" class="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
                         ↻ Refresh Tautulli
                     </button>
                 </div>
@@ -1955,7 +2129,7 @@ function prUseCurrentFolderClips() {
                     <h2 class="text-lg font-bold text-indigo-300">🎞️ Custom Collections &amp; Franchise Tracker</h2>
                     <p class="text-xs text-slate-400">Automatically tracks movie trilogies, sagas, and Plex collections—showing missing sequels ready to grab in one click.</p>
                 </div>
-                <button type="button" onclick="loadFranchiseCollections(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+                <button type="button" class="pr-btn" onclick="loadFranchiseCollections(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
                     ↻ Scan Franchises &amp; Collections
                 </button>
             </div>
@@ -1974,7 +2148,7 @@ function prUseCurrentFolderClips() {
                     <h2 class="text-lg font-bold text-indigo-300">📊 Library Health, Codec &amp; Storage Auditor</h2>
                     <p class="text-xs text-slate-400">Inspect H.264 vs. HEVC/AV1 codecs for Tdarr transcoding, catch duplicate files &amp; orphaned downloads, and review Tautulli unwatched media.</p>
                 </div>
-                <button type="button" onclick="loadHealthAndTautulli(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
+                <button type="button" class="pr-btn" onclick="loadHealthAndTautulli(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-xs font-semibold">
                     ↻ Run Full Audit
                 </button>
             </div>
@@ -2064,10 +2238,10 @@ function prUseCurrentFolderClips() {
                         <p class="text-xs text-slate-400">Compare database library &amp; episode records against media root folders on disk and reconcile missing or untracked entries.</p>
                     </div>
                     <div class="flex items-center gap-2 text-xs">
-                        <button type="button" onclick="runReconcile(false)" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3.5 py-2 rounded-lg font-semibold">
+                        <button type="button" class="pr-btn" onclick="runReconcile(false)" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3.5 py-2 rounded-lg font-semibold">
                             🔍 Preview Diff
                         </button>
-                        <button type="button" onclick="runReconcile(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-lg font-semibold">
+                        <button type="button" class="pr-btn" onclick="runReconcile(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-lg font-semibold">
                             ⚡ Reconcile Now
                         </button>
                     </div>
@@ -2122,7 +2296,7 @@ function prUseCurrentFolderClips() {
     <!-- Floating Bulk Library Batch Bar -->
     <div id="omni-bulk-bar" class="hidden fixed bottom-12 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md border border-indigo-500/60 shadow-2xl rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2.5 text-xs max-w-[95vw]">
         <span class="font-bold text-indigo-300"><span id="omni-bulk-count">0</span> selected</span>
-        <button type="button" onclick="selectAllVisibleBulk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Select All Visible</button>
+        <button type="button" class="pr-btn" onclick="selectAllVisibleBulk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">Select All Visible</button>
         <span class="text-slate-700">|</span>
         <select id="omni-bulk-profile" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-200">
             <option value="">Set Profile...</option>
@@ -2131,18 +2305,18 @@ function prUseCurrentFolderClips() {
             <option value="1080p">1080p</option>
             <option value="720p">720p</option>
         </select>
-        <button type="button" onclick="execBulkAction('profile', document.getElementById('omni-bulk-profile').value)" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Apply</button>
+        <button type="button" class="pr-btn" onclick="execBulkAction('profile', document.getElementById('omni-bulk-profile').value)" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Apply</button>
         {% if root_folders %}
         <select id="omni-bulk-root" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-200 max-w-[180px]">
             <option value="">Move Drive...</option>
             {% for rf in root_folders %}<option value="{{ rf.path }}">{{ rf.path }}</option>{% endfor %}
         </select>
-        <button type="button" onclick="execBulkAction('move', document.getElementById('omni-bulk-root').value)" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">Move</button>
+        <button type="button" class="pr-btn" onclick="execBulkAction('move', document.getElementById('omni-bulk-root').value)" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold">Move</button>
         {% endif %}
-        <button type="button" onclick="execBulkAction('monitor', 'true')" class="px-2.5 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 text-emerald-200">Monitor</button>
-        <button type="button" onclick="execBulkAction('search', '')" class="px-2.5 py-1 rounded bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/40 text-amber-200">🔎 Auto-Search</button>
-        <button type="button" onclick="execBulkAction('delete', '')" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/40 text-rose-200">🗑 Remove</button>
-        <button type="button" onclick="clearAllBulk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400">✕</button>
+        <button type="button" class="pr-btn" onclick="execBulkAction('monitor', 'true')" class="px-2.5 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 text-emerald-200">Monitor</button>
+        <button type="button" class="pr-btn" onclick="execBulkAction('search', '')" class="px-2.5 py-1 rounded bg-amber-600/30 hover:bg-amber-600/50 border border-amber-500/40 text-amber-200">🔎 Auto-Search</button>
+        <button type="button" class="pr-btn" onclick="execBulkAction('delete', '')" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/40 text-rose-200">🗑 Remove</button>
+        <button type="button" class="pr-btn" onclick="clearAllBulk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400">✕</button>
     </div>
 
     <!-- Slim Live qBittorrent Download Footer Ticker -->
@@ -2187,10 +2361,10 @@ async function toggleAutomationSetting(key, enabled) {
                     <p id="fb-current-path" class="text-xs font-mono text-slate-400 mt-0.5">Select a mount or folder</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="scanAllDrivesRoots()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs text-amber-300">
+                    <button type="button" class="pr-btn" onclick="scanAllDrivesRoots()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg text-xs text-amber-300">
                         🔎 Scan Roots
                     </button>
-                    <button type="button" onclick="closeFolderBrowser()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
+                    <button type="button" class="pr-btn" onclick="closeFolderBrowser()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
                 </div>
             </div>
             <div class="p-4 overflow-y-auto space-y-4 text-xs flex-1">
@@ -2204,7 +2378,7 @@ async function toggleAutomationSetting(key, enabled) {
                         <div class="flex items-center gap-2">
                             <input type="text" id="fb-filter-input" oninput="applyFbFilter()" placeholder="Filter folders..."
                                    class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 w-44 sm:w-56">
-                            <button type="button" onclick="clearFbFilter()" class="text-slate-400 hover:text-slate-200 text-xs px-1.5" title="Clear filter">✕</button>
+                            <button type="button" class="pr-btn" onclick="clearFbFilter()" class="text-slate-400 hover:text-slate-200 text-xs px-1.5" title="Clear filter">✕</button>
                             <button type="button" id="fb-up-btn" onclick="fbGoUp()" class="hidden bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-slate-200">
                                 ↑ Up
                             </button>
@@ -2215,8 +2389,8 @@ async function toggleAutomationSetting(key, enabled) {
             </div>
             <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-slate-800 bg-slate-950/50">
                 <input type="text" id="fb-selected-path" onkeydown="if(event.key==='Enter'){event.preventDefault();loadFilesystemPath(this.value.trim());}" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-100" placeholder="/mnt/... (press Enter to open path)">
-                <button type="button" onclick="closeFolderBrowser()" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-lg text-xs text-slate-300">Cancel</button>
-                <button type="button" onclick="useSelectedFolder()" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 rounded-lg text-xs font-semibold text-white">Use Folder</button>
+                <button type="button" class="pr-btn" onclick="closeFolderBrowser()" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-lg text-xs text-slate-300">Cancel</button>
+                <button type="button" class="pr-btn" onclick="useSelectedFolder()" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 rounded-lg text-xs font-semibold text-white">Use Folder</button>
             </div>
         </div>
     </div>
@@ -2258,7 +2432,7 @@ async function toggleAutomationSetting(key, enabled) {
                         <div class="font-mono text-slate-200 truncate">${d.path}</div>
                         <div class="text-[11px] text-slate-400">Mount: ${d.mount} • ${d.free_gb ?? "?"} GB free</div>
                     </div>
-                    <button type="button" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
+                    <button type="button" class="pr-btn" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-[11px] text-indigo-300 shrink-0">
                         Select
                     </button>
@@ -2267,11 +2441,11 @@ async function toggleAutomationSetting(key, enabled) {
         } else {
             dirsEl.innerHTML = filtered.map(d => `
                 <div class="flex items-center justify-between px-3 py-2 hover:bg-slate-800/50 gap-2">
-                    <button type="button" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
+                    <button type="button" class="pr-btn" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="font-mono text-slate-200 hover:text-indigo-300 text-left truncate flex-1">
                         📁 ${d.name}
                     </button>
-                    <button type="button" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
+                    <button type="button" class="pr-btn" onclick="event.stopPropagation();selectFbPath(decodeURIComponent('${encodeURIComponent(d.path)}'))"
                             class="bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-[11px] text-indigo-300 shrink-0">
                         Select
                     </button>
@@ -2341,7 +2515,7 @@ async function toggleAutomationSetting(key, enabled) {
             if (mountsEl) {
                 const mounts = data.mounts || [];
                 mountsEl.innerHTML = mounts.length ? mounts.map(m => `
-                    <button type="button" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(m.path)}'))"
+                    <button type="button" class="pr-btn" onclick="loadFilesystemPath(decodeURIComponent('${encodeURIComponent(m.path)}'))"
                             class="text-left bg-slate-950 hover:bg-slate-800/80 border border-slate-800 rounded-xl p-2.5 transition">
                         <div class="font-mono text-indigo-300 truncate">${m.path}</div>
                         <div class="text-[11px] text-slate-400 mt-0.5">${m.free_gb ?? "?"} GB free / ${m.total_gb ?? "?"} GB (${m.fstype || "fs"})</div>
@@ -2395,14 +2569,14 @@ async function toggleAutomationSetting(key, enabled) {
                     <h3 id="sm-modal-title" class="text-base font-bold text-indigo-300">Season &amp; Episode Manager</h3>
                     <p id="sm-modal-subtitle" class="text-xs text-slate-400">Toggle season monitoring or search individual seasons and episodes</p>
                 </div>
-                <button type="button" onclick="closeSeasonManager()" class="text-slate-400 hover:text-white text-sm px-2 py-1">✕</button>
+                <button type="button" class="pr-btn" onclick="closeSeasonManager()" class="text-slate-400 hover:text-white text-sm px-2 py-1">✕</button>
             </div>
             <div id="sm-modal-status" class="hidden px-5 py-2 text-xs border-b border-slate-800 bg-slate-950/80 text-emerald-300"></div>
             <div id="sm-modal-body" class="p-4 overflow-y-auto space-y-3 text-xs flex-1">
                 <div class="text-slate-400 text-center py-6">Loading seasons and episodes...</div>
             </div>
             <div class="px-5 py-3 border-t border-slate-800 bg-slate-950/60 flex items-center justify-end">
-                <button type="button" onclick="closeSeasonManager()" class="bg-slate-800 hover:bg-slate-700 px-4 py-1.5 rounded-lg text-xs font-medium text-slate-200">Close</button>
+                <button type="button" class="pr-btn" onclick="closeSeasonManager()" class="bg-slate-800 hover:bg-slate-700 px-4 py-1.5 rounded-lg text-xs font-medium text-slate-200">Close</button>
             </div>
         </div>
     </div>
@@ -2478,11 +2652,11 @@ async function toggleAutomationSetting(key, enabled) {
                             ${onDisk ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/40 shrink-0">On Disk</span>` : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">Missing</span>`}
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="searchSingleEpisode(${_smItemId}, ${sNum}, ${eNum}, true)"
+                            <button type="button" class="pr-btn" onclick="searchSingleEpisode(${_smItemId}, ${sNum}, ${eNum}, true)"
                                     class="px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 text-[11px]">
                                 Auto
                             </button>
-                            <button type="button" onclick="openEpisodeManualSearch(${_smItemId}, ${sNum}, ${eNum})"
+                            <button type="button" class="pr-btn" onclick="openEpisodeManualSearch(${_smItemId}, ${sNum}, ${eNum})"
                                     class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px]">
                                 Pick
                             </button>
@@ -2501,11 +2675,11 @@ async function toggleAutomationSetting(key, enabled) {
                             <span class="text-[11px] text-slate-400">${eps.length} ep${eps.length === 1 ? "" : "s"}</span>
                         </div>
                         <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
-                            <button type="button" onclick="searchSingleSeason(${_smItemId}, ${sNum}, true)"
+                            <button type="button" class="pr-btn" onclick="searchSingleSeason(${_smItemId}, ${sNum}, true)"
                                     class="px-2.5 py-1 rounded bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-indigo-200 text-[11px] font-medium">
                                 🔍 Search Season
                             </button>
-                            <button type="button" onclick="openSeasonManualSearch(${_smItemId}, ${sNum})"
+                            <button type="button" class="pr-btn" onclick="openSeasonManualSearch(${_smItemId}, ${sNum})"
                                     class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px]">
                                 📋 Pick
                             </button>
@@ -2685,7 +2859,7 @@ window.omniSearchCutoffUpgrades = async function() {
   <div style="background:#11172a; border:1px solid #26314f; border-radius:12px; width:min(640px, 94vw); padding:20px; color:#e5e9f5; box-shadow:0 20px 50px rgba(0,0,0,0.5);">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
       <h3 style="margin:0; font-size:1.1rem;">Fix Match &amp; Library Path</h3>
-      <button type="button" onclick="closeFixMatchModal()" style="background:none; border:none; color:#9aa6c7; font-size:1.25rem; cursor:pointer;">&times;</button>
+      <button type="button" class="pr-btn" onclick="closeFixMatchModal()" style="background:none; border:none; color:#9aa6c7; font-size:1.25rem; cursor:pointer;">&times;</button>
     </div>
 
     <input type="hidden" id="fmMediaId" />
@@ -2709,7 +2883,7 @@ window.omniSearchCutoffUpgrades = async function() {
       <label style="display:block; font-size:0.78rem; color:#9aa6c7; margin-bottom:4px;">Search Configured Drive Roots for Matching Folder</label>
       <div style="display:flex; gap:8px;">
         <input id="fmFolderSearch" type="text" placeholder="Type title to scan /mnt/plex_* roots..." style="flex:1; padding:8px; border-radius:6px; border:1px solid #2a3659; background:#0b1020; color:#fff;" />
-        <button type="button" onclick="searchFixMatchFolders()" style="padding:8px 14px; border-radius:6px; border:1px solid #364775; background:#1c2642; color:#fff; cursor:pointer;">Scan Roots</button>
+        <button type="button" class="pr-btn" onclick="searchFixMatchFolders()" style="padding:8px 14px; border-radius:6px; border:1px solid #364775; background:#1c2642; color:#fff; cursor:pointer;">Scan Roots</button>
       </div>
       <div id="fmCandidateList" style="margin-top:8px; max-height:140px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
     </div>
@@ -2731,8 +2905,8 @@ window.omniSearchCutoffUpgrades = async function() {
     </label>
 
     <div style="display:flex; justify-content:flex-end; gap:10px;">
-      <button type="button" onclick="closeFixMatchModal()" style="padding:8px 14px; border-radius:6px; border:1px solid #2a3659; background:transparent; color:#9aa6c7; cursor:pointer;">Cancel</button>
-      <button type="button" onclick="submitFixMatch()" style="padding:8px 16px; border-radius:6px; border:none; background:#4f6df5; color:#fff; font-weight:600; cursor:pointer;">Save &amp; Re-Scan Disk</button>
+      <button type="button" class="pr-btn" onclick="closeFixMatchModal()" style="padding:8px 14px; border-radius:6px; border:1px solid #2a3659; background:transparent; color:#9aa6c7; cursor:pointer;">Cancel</button>
+      <button type="button" class="pr-btn" onclick="submitFixMatch()" style="padding:8px 16px; border-radius:6px; border:none; background:#4f6df5; color:#fff; font-weight:600; cursor:pointer;">Save &amp; Re-Scan Disk</button>
     </div>
   </div>
 </div>
@@ -2867,7 +3041,7 @@ async function submitFixMatch() {
       <h4 style="margin:0 0 8px 0;">Create / Update Schedule</h4>
       <div style="display:flex; flex-direction:column; gap:8px;">
         <input id="prName" type="text" placeholder="Schedule Name (e.g. Holiday Rotation)" />
-        <input id="prPaths" type="text" placeholder="/mnt/plex_e/Prerolls/clip1.mp4;/mnt/plex_e/Prerolls/clip2.mp4" />
+        <div style="display:flex; gap:8px; align-items:center;"><input id="prPaths" type="text" placeholder="/mnt/plex_e/Prerolls/clip1.mp4;/mnt/plex_e/Prerolls/clip2.mp4" style="flex:1;" /><button id="prBrowseFsBtn" type="button" class="pr-btn" style="white-space:nowrap; position:relative; z-index:2;" onclick="event.preventDefault(); event.stopPropagation(); prToggleFsBrowser();">Browse Folders / Drives</button></div><div id="prFsPicker" style="display:none; margin-top:6px; background:#141c33; border:1px solid #324168; border-radius:8px; padding:10px;"><div id="prFsDrives" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;"></div><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;"><code id="prFsCurPath" style="font-size:0.82rem;">/</code><div style="display:flex; gap:6px;"><button type="button" class="pr-del-btn" style="background:#1c2745; color:#d6e0f5; border-color:#384b78; margin-left:0;" onclick="prFsUp()">Up</button><button type="button" class="pr-del-btn" style="background:#18332a; color:#6ee7b7; border-color:#265c4a; margin-left:0;" onclick="prFsSelectFolder()">Use This Folder</button><button type="button" class="pr-del-btn" style="margin-left:0;" onclick="prToggleFsBrowser(false)">Close</button></div></div><div id="prFsEntries" style="display:flex; gap:6px; flex-wrap:wrap; max-height:170px; overflow:auto;"></div></div>
         <select id="prType">
           <option value="default">Default (Fallback)</option>
           <option value="always">Always Active</option>
@@ -2909,7 +3083,7 @@ async function submitFixMatch() {
   </div>
 
   <div style="margin-top:16px;">
-    <strong>Active Plex String:</strong> <code id="prActiveString">Loading...</code>
+    <strong>Active Plex String:</strong> <code id="prActiveString">Loading...</code> <button type="button" class="pr-btn" style="margin-left:10px; padding:5px 11px; font-size:0.82rem;" onclick="syncPrerollsToPlex()">Sync to Plex</button><div id="prSyncStatus" style="margin-top:6px; font-size:0.85rem; color:#9fb2df;"></div>
     <ul id="prScheduleList" style="margin-top:8px; list-style:none; padding-left:0; display:flex; flex-direction:column; gap:6px;"></ul>
   </div>
 </section>
@@ -2928,7 +3102,7 @@ async function refreshPrerolls() {
   if (activeEl) activeEl.textContent = activeData.plex_preroll_string || '(none)';
   if (listEl) {
     listEl.innerHTML = (listData.schedules || [])
-      .map(s => `<li><strong>${s.name}</strong> [${s.schedule_type}] — <code>${s.file_paths}</code> <button type="button" class="pr-del-btn" onclick="deletePrerollSchedule(${s.id})">Delete</button></li>`)
+      .map(s => `<li><strong>${s.name}</strong> [${s.schedule_type}] — <code>${s.file_paths}</code> <button type="button" class="pr-btn" onclick="deletePrerollSchedule(${s.id})">Delete</button></li>`)
       .join('');
   }
 }
@@ -2983,6 +3157,147 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshPrerolls();
   }
 });
+</script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<style id="omniCleanUiStyles">
+  #prerollManager { display: none; }
+  body.omni-show-preroll #prerollManager { display: block; }
+  body:not(.omni-bulk-mode) .omni-bulk-cb { display: none !important; }
+  body:not(.omni-bulk-mode) .media-card .poster-box > label:first-child { display: none !important; }
+  .omni-folder-bar { display: none !important; }
+  body.omni-show-preroll .omni-folder-bar { display: flex !important; }
+  .media-card .poster-box img { cursor: pointer; }
+</style>
+<script id="omniCleanUiController">
+(function() {
+  var syncing = false;
+
+  function tagFolderBar() {
+    var mgr = document.getElementById("prerollManager");
+    if (!mgr) return;
+    var nodes = document.querySelectorAll("div, p, section, span");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (mgr.contains(el) || el.contains(mgr)) continue;
+      if ((el.textContent || "").indexOf("Browse / Add Folder:") !== -1 && el.children.length >= 2) {
+        var bar = el.closest("div.flex") || el;
+        if (bar && bar !== document.body && bar !== document.documentElement && !bar.querySelector(".media-card")) {
+          bar.classList.add("omni-folder-bar");
+          mgr.appendChild(bar);
+          break;
+        }
+      }
+    }
+  }
+
+  function hideUnselectedCheckboxWrappers() {
+    var showBulk = document.body.classList.contains("omni-bulk-mode");
+    document.querySelectorAll(".omni-bulk-cb").forEach(function(cb) {
+      var wrap = cb.closest("label");
+      if (wrap) wrap.style.display = showBulk ? "" : "none";
+      cb.style.display = showBulk ? "" : "none";
+    });
+  }
+
+  function updatePrerollVisibility() {
+    if (syncing) return;
+    syncing = true;
+    try {
+      tagFolderBar();
+      hideUnselectedCheckboxWrappers();
+      var params = new URLSearchParams(window.location.search || "");
+      var tab = (params.get("tab") || "").toLowerCase();
+      var sec = (params.get("section") || "").toLowerCase();
+      var inSettings = (tab === "settings") || window.location.hash.toLowerCase().indexOf("settings") !== -1;
+      var inMediaSection = sec.indexOf("media") !== -1 || sec.indexOf("plex") !== -1 || sec.indexOf("extra") !== -1;
+      document.body.classList.toggle("omni-show-preroll", inSettings && inMediaSection);
+    } finally {
+      syncing = false;
+    }
+  }
+
+  function injectBulkToggleBtn() {
+    if (document.getElementById("omniBulkModeToggleBtn")) return;
+    var searchInput = document.querySelector('input[placeholder*="Search" i], input[type="search"]');
+    if (!searchInput || !searchInput.parentElement) return;
+    var btn = document.createElement("button");
+    btn.id = "omniBulkModeToggleBtn";
+    btn.type = "button";
+    btn.textContent = "Bulk Actions";
+    btn.style.cssText = "padding:6px 12px;border-radius:8px;background:#1e293b;color:#f8fafc;border:1px solid #475569;font-size:0.8125rem;font-weight:600;cursor:pointer;white-space:nowrap;";
+    btn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      var active = document.body.classList.toggle("omni-bulk-mode");
+      btn.textContent = active ? "Done Bulk Select" : "Bulk Actions";
+      btn.style.background = active ? "#4f46e5" : "#1e293b";
+      hideUnselectedCheckboxWrappers();
+      if (!active) {
+        document.querySelectorAll(".omni-bulk-cb:checked").forEach(function(cb) {
+          cb.checked = false;
+          if (typeof window.toggleBulkCard === "function") window.toggleBulkCard(cb);
+        });
+      }
+    });
+    searchInput.parentElement.appendChild(btn);
+  }
+
+  document.addEventListener("click", function(ev) {
+    if (ev.target && ev.target.closest && ev.target.closest("a, button")) {
+      setTimeout(updatePrerollVisibility, 60);
+    }
+    if (document.body.classList.contains("omni-bulk-mode")) return;
+    var img = ev.target && ev.target.closest ? ev.target.closest(".media-card .poster-box img") : null;
+    if (!img) return;
+    var card = img.closest(".media-card");
+    if (!card) return;
+    var cb = card.querySelector(".omni-bulk-cb");
+    var mediaId = cb ? cb.value : "";
+    var link = card.querySelector("a[href*='/media/'], a[href*='/series/'], a[href*='/movie/'], a[href]");
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof window.openMediaModal === "function" && mediaId) {
+      window.openMediaModal(mediaId);
+    } else if (typeof window.openMediaDetail === "function" && mediaId) {
+      window.openMediaDetail(mediaId);
+    } else if (link && link.getAttribute("href") && link.getAttribute("href") !== "#") {
+      window.location.assign(link.getAttribute("href"));
+    } else if (link) {
+      link.click();
+    } else if (mediaId) {
+      window.location.assign("/media/" + encodeURIComponent(mediaId));
+    }
+  }, true);
+
+  window.addEventListener("popstate", updatePrerollVisibility);
+  window.addEventListener("hashchange", updatePrerollVisibility);
+
+  function boot() {
+    updatePrerollVisibility();
+    injectBulkToggleBtn();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
 </script>
 
 </body>
