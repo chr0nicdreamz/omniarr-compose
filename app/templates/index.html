@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>OmniArr — Unified Media Manager</title>
-    <script src="https://cdn.tailwindcss.com">
+    <script src="https://cdn.tailwindcss.com"></script>
+<script>
 let prCurrentRelFolder = "";
 let prParentRelFolder = null;
 let prCurrentMp4s = [];
@@ -94,74 +95,6 @@ let prFsCurrentPath = "";
 let prFsParentPath = null;
 let prFsMp4s = [];
 
-async function prToggleFsBrowser(forceOpen = null) {
-  const picker = document.getElementById("prFsPicker");
-  if (!picker) return;
-  const shouldOpen = forceOpen === null ? (picker.style.display === "none") : Boolean(forceOpen);
-  picker.style.display = shouldOpen ? "block" : "none";
-  if (shouldOpen) {
-    const startPath = (document.getElementById("prPaths")?.value || "").split(";")[0].trim();
-    const cleanDir = startPath.endsWith(".mp4") ? startPath.replace(/\/[^/]+$/, "") : startPath;
-    await prFsLoad(cleanDir);
-  }
-}
-
-async function prFsLoad(targetPath = "") {
-  const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
-  const res = await fetch(`/api/prerolls/browse-fs${q}`);
-  const data = await res.json();
-  if (!res.ok) {
-    const entriesEl = document.getElementById("prFsEntries");
-    if (entriesEl) entriesEl.innerHTML = `<span style="color:#f87171; font-size:0.82rem;">${data.detail || "Unable to open path"}</span>`;
-    return;
-  }
-
-  prFsCurrentPath = data.current_path;
-  prFsParentPath = data.parent_path;
-  prFsMp4s = data.mp4_files || [];
-
-  const curEl = document.getElementById("prFsCurPath");
-  if (curEl) curEl.textContent = `${prFsCurrentPath} (${prFsMp4s.length} .mp4)`;
-
-  const drivesEl = document.getElementById("prFsDrives");
-  if (drivesEl) {
-    drivesEl.innerHTML = (data.drives || [])
-      .map(d => `<button type="button" class="pr-del-btn" style="background:#1d294a; color:#93c5fd; border-color:#354b7d; margin-left:0;" onclick="prFsLoad('${d.path.replace(/'/g, "\'")}')">${d.name}</button>`)
-      .join("");
-  }
-
-  const entriesEl = document.getElementById("prFsEntries");
-  if (entriesEl) {
-    const dirBtns = (data.folders || []).map(
-      f => `<button type="button" class="pr-del-btn" style="background:#18213b; color:#e5e9f5; border-color:#324168; margin-left:0;" onclick="prFsLoad('${f.path.replace(/'/g, "\'")}')">[Dir] ${f.name}</button>`
-    );
-    const mp4Btns = prFsMp4s.map(
-      mp4 => `<button type="button" class="pr-del-btn" style="background:#1a2234; color:#a5f3fc; border-color:#2b3d5c; margin-left:0;" onclick="prFsPickFile('${mp4.replace(/'/g, "\'")}')">${mp4.split("/").pop()}</button>`
-    );
-    entriesEl.innerHTML = [...dirBtns, ...mp4Btns].join("") || '<span style="color:#7d8fb3; font-size:0.82rem;">No subfolders or .mp4 files here.</span>';
-  }
-}
-
-function prFsUp() {
-  if (prFsParentPath) prFsLoad(prFsParentPath);
-}
-
-function prFsPickFile(filePath) {
-  const input = document.getElementById("prPaths");
-  if (!input) return;
-  const existing = input.value.split(";").map(s => s.trim()).filter(Boolean);
-  if (!existing.includes(filePath)) existing.push(filePath);
-  input.value = existing.join(";");
-}
-
-function prFsSelectFolder() {
-  const input = document.getElementById("prPaths");
-  if (!input) return;
-  input.value = prFsMp4s.length > 0 ? prFsMp4s.join(";") : prFsCurrentPath;
-  prToggleFsBrowser(false);
-}
-
-
 window.prToggleFsBrowser = async function(forceOpen = null) {
   const picker = document.getElementById("prFsPicker");
   if (!picker) return;
@@ -212,35 +145,24 @@ window.prFsLoad = async function(targetPath = "") {
   }
 };
 
+window.prFsUp = function() {
+  if (prFsParentPath) window.prFsLoad(prFsParentPath);
+};
 
-document.addEventListener("DOMContentLoaded", function() {
-  const btn = document.getElementById("prBrowseFsBtn");
-  const picker = document.getElementById("prFsPicker");
-  if (btn && picker) {
-    btn.addEventListener("click", function(e) {
-      e.preventDefault();
-      e.stopPropagation();
-      const hidden = window.getComputedStyle(picker).display === "none";
-      picker.style.display = hidden ? "block" : "none";
-      if (hidden && typeof window.prFsLoad === "function") {
-        window.prFsLoad("");
-      } else if (hidden) {
-        const entriesEl = document.getElementById("prFsEntries");
-        fetch("/api/prerolls/browse-fs")
-          .then(r => r.json())
-          .then(d => {
-            if (entriesEl) {
-              const items = [...(d.drives || []).map(x => x.path), ...(d.folders || []).map(x => x.path)];
-              entriesEl.textContent = items.join(" | ") || d.current_path || "Opened";
-            }
-          })
-          .catch(err => {
-            if (entriesEl) entriesEl.textContent = String(err);
-          });
-      }
-    });
-  }
-});
+window.prFsPickFile = function(filePath) {
+  const input = document.getElementById("prPaths");
+  if (!input) return;
+  const existing = input.value.split(";").map(s => s.trim()).filter(Boolean);
+  if (!existing.includes(filePath)) existing.push(filePath);
+  input.value = existing.join(";");
+};
+
+window.prFsSelectFolder = function() {
+  const input = document.getElementById("prPaths");
+  if (!input) return;
+  input.value = prFsMp4s.length > 0 ? prFsMp4s.join(";") : prFsCurrentPath;
+  window.prToggleFsBrowser(false);
+};
 
 </script>
 <style>
@@ -1928,6 +1850,29 @@ document.addEventListener("DOMContentLoaded", function() {
                 </div>
             </div>
 
+            <div class="bg-slate-900 border border-slate-800 p-5 rounded-xl space-y-3">
+                <h2 class="text-lg font-semibold text-indigo-300 border-b border-slate-800 pb-2">⬇️ Download Ticker Layout</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Active Downloads Bar Position</label>
+                        <select id="qbit-ticker-pos-select" onchange="setQbitTickerPos(this.value)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm">
+                            <option value="bottom">Bottom (Default)</option>
+                            <option value="top">Top</option>
+                            <option value="left">Left Side</option>
+                            <option value="right">Right Side</option>
+                            <option value="hidden">Hidden</option>
+                        </select>
+                    </div>
+                    <div class="flex flex-wrap gap-2 text-xs">
+                        <button type="button" onclick="setQbitTickerPos('bottom')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">⬇ Bottom</button>
+                        <button type="button" onclick="setQbitTickerPos('top')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">⬆ Top</button>
+                        <button type="button" onclick="setQbitTickerPos('left')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">⬅ Left</button>
+                        <button type="button" onclick="setQbitTickerPos('right')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">➡ Right</button>
+                        <button type="button" onclick="setQbitTickerPos('hidden')" class="px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">✕ Hide</button>
+                    </div>
+                </div>
+            </div>
+
             <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded text-sm font-medium">Save Feature Settings</button>
         </form>
         {% endif %}
@@ -2333,10 +2278,17 @@ document.addEventListener("DOMContentLoaded", function() {
         <button type="button" class="pr-btn" onclick="clearAllBulk()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400">✕</button>
     </div>
 
-    <!-- Slim Live qBittorrent Download Footer Ticker -->
-    <div id="omni-qbit-ticker" class="hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-1.5 text-[11px] flex flex-wrap items-center gap-4">
+    <!-- Slim Live qBittorrent Download Ticker -->
+    <div id="omni-qbit-ticker" class="hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-1.5 text-[11px] flex flex-wrap items-center gap-3">
         <span class="font-bold text-emerald-400 shrink-0">⬇️ Active Downloads:</span>
-        <div id="omni-qbit-items" class="flex flex-wrap items-center gap-4 overflow-x-auto"></div>
+        <div id="omni-qbit-items" class="flex flex-wrap items-center gap-4 overflow-x-auto flex-1"></div>
+        <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <button type="button" title="Move to Bottom" onclick="setQbitTickerPos('bottom')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬇</button>
+            <button type="button" title="Move to Top" onclick="setQbitTickerPos('top')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬆</button>
+            <button type="button" title="Move to Left Side" onclick="setQbitTickerPos('left')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">⬅</button>
+            <button type="button" title="Move to Right Side" onclick="setQbitTickerPos('right')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300">➡</button>
+            <button type="button" title="Hide Ticker" onclick="setQbitTickerPos('hidden')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-900/60 text-slate-400 hover:text-rose-200">✕</button>
+        </div>
     </div>
 
 
@@ -3055,7 +3007,7 @@ async function submitFixMatch() {
       <h4 style="margin:0 0 8px 0;">Create / Update Schedule</h4>
       <div style="display:flex; flex-direction:column; gap:8px;">
         <input id="prName" type="text" placeholder="Schedule Name (e.g. Holiday Rotation)" />
-        <div style="display:flex; gap:8px; align-items:center;"><input id="prPaths" type="text" placeholder="/mnt/plex_e/Prerolls/clip1.mp4;/mnt/plex_e/Prerolls/clip2.mp4" style="flex:1;" /><button id="prBrowseFsBtn" type="button" class="pr-btn" style="white-space:nowrap; position:relative; z-index:2;" onclick="event.preventDefault(); event.stopPropagation(); prToggleFsBrowser();">Browse Folders / Drives</button></div><div id="prFsPicker" style="display:none; margin-top:6px; background:#141c33; border:1px solid #324168; border-radius:8px; padding:10px;"><div id="prFsDrives" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;"></div><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;"><code id="prFsCurPath" style="font-size:0.82rem;">/</code><div style="display:flex; gap:6px;"><button type="button" class="pr-del-btn" style="background:#1c2745; color:#d6e0f5; border-color:#384b78; margin-left:0;" onclick="prFsUp()">Up</button><button type="button" class="pr-del-btn" style="background:#18332a; color:#6ee7b7; border-color:#265c4a; margin-left:0;" onclick="prFsSelectFolder()">Use This Folder</button><button type="button" class="pr-del-btn" style="margin-left:0;" onclick="prToggleFsBrowser(false)">Close</button></div></div><div id="prFsEntries" style="display:flex; gap:6px; flex-wrap:wrap; max-height:170px; overflow:auto;"></div></div>
+        <div style="display:flex; gap:8px; align-items:center;"><input id="prPaths" type="text" placeholder="/media/prerolls/intro1.mp4;/media/prerolls/intro2.mp4" style="flex:1;" /><button id="prBrowseFsBtn" type="button" class="pr-btn" style="white-space:nowrap; position:relative; z-index:2;" onclick="event.preventDefault(); event.stopPropagation(); prToggleFsBrowser();">Browse Folders / Drives</button></div><div id="prFsPicker" style="display:none; margin-top:6px; background:#141c33; border:1px solid #324168; border-radius:8px; padding:10px;"><div id="prFsDrives" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;"></div><div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;"><code id="prFsCurPath" style="font-size:0.82rem;">/</code><div style="display:flex; gap:6px;"><button type="button" class="pr-del-btn" style="background:#1c2745; color:#d6e0f5; border-color:#384b78; margin-left:0;" onclick="prFsUp()">Up</button><button type="button" class="pr-del-btn" style="background:#18332a; color:#6ee7b7; border-color:#265c4a; margin-left:0;" onclick="prFsSelectFolder()">Use This Folder</button><button type="button" class="pr-del-btn" style="margin-left:0;" onclick="prToggleFsBrowser(false)">Close</button></div></div><div id="prFsEntries" style="display:flex; gap:6px; flex-wrap:wrap; max-height:170px; overflow:auto;"></div></div>
         <select id="prType">
           <option value="default">Default (Fallback)</option>
           <option value="always">Always Active</option>
@@ -3311,6 +3263,95 @@ document.addEventListener('DOMContentLoaded', () => {
   } else {
     boot();
   }
+})();
+</script>
+
+
+<script>
+(function() {
+  const STORAGE_KEY = "omniarr_qbit_ticker_pos";
+  let hasActiveDownloads = false;
+
+  function getPos() {
+    const v = localStorage.getItem(STORAGE_KEY) || "bottom";
+    return ["bottom", "top", "left", "right", "hidden"].includes(v) ? v : "bottom";
+  }
+
+  function clearBodyOffsets() {
+    document.body.style.paddingTop = "";
+    document.body.style.paddingBottom = "";
+    document.body.style.paddingLeft = "";
+    document.body.style.paddingRight = "";
+  }
+
+  function applyLayout() {
+    const el = document.getElementById("omni-qbit-ticker");
+    if (!el) return;
+    const pos = getPos();
+    const sel = document.getElementById("qbit-ticker-pos-select");
+    if (sel && sel.value !== pos) sel.value = pos;
+
+    clearBodyOffsets();
+    el.className = "fixed z-30 bg-slate-950/95 border-slate-800 px-4 py-1.5 text-[11px] flex flex-wrap items-center gap-3";
+    if (pos === "hidden" || !hasActiveDownloads) {
+      el.classList.add("hidden");
+      return;
+    }
+    if (pos === "top") {
+      el.classList.add("top-0", "inset-x-0", "border-b");
+      requestAnimationFrame(() => {
+        const h = el.getBoundingClientRect().height || 36;
+        document.body.style.paddingTop = `${Math.ceil(h + 6)}px`;
+      });
+    } else if (pos === "left") {
+      el.classList.add("top-20", "left-3", "w-72", "max-h-[70vh]", "overflow-y-auto", "rounded-xl", "border", "flex-col", "items-start");
+      document.body.style.paddingLeft = "19rem";
+    } else if (pos === "right") {
+      el.classList.add("top-20", "right-3", "w-72", "max-h-[70vh]", "overflow-y-auto", "rounded-xl", "border", "flex-col", "items-start");
+      document.body.style.paddingRight = "19rem";
+    } else {
+      el.classList.add("bottom-0", "inset-x-0", "border-t");
+      requestAnimationFrame(() => {
+        const h = el.getBoundingClientRect().height || 36;
+        document.body.style.paddingBottom = `${Math.ceil(h + 6)}px`;
+      });
+    }
+  }
+
+  window.setQbitTickerPos = function(pos) {
+    if (!["bottom", "top", "left", "right", "hidden"].includes(pos)) pos = "bottom";
+    localStorage.setItem(STORAGE_KEY, pos);
+    applyLayout();
+  };
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async function(...args) {
+    const res = await origFetch(...args);
+    const url = typeof args[0] === "string" ? args[0] : (args[0]?.url || "");
+    if (url.includes("/api/qbit") || url.includes("/api/downloads") || url.includes("/api/activity")) {
+      try {
+        const clone = res.clone();
+        const data = await clone.json();
+        const itemsEl = document.getElementById("omni-qbit-items");
+        const count = itemsEl ? itemsEl.children.length : 0;
+        hasActiveDownloads = count > 0 || (Array.isArray(data) ? data.length > 0 : Boolean(data?.active || data?.downloads?.length));
+      } catch (_) {}
+      setTimeout(applyLayout, 30);
+    }
+    return res;
+  };
+
+  document.addEventListener("DOMContentLoaded", function() {
+    const itemsEl = document.getElementById("omni-qbit-items");
+    if (itemsEl) {
+      const obs = new MutationObserver(() => {
+        hasActiveDownloads = itemsEl.children.length > 0;
+        applyLayout();
+      });
+      obs.observe(itemsEl, { childList: true, subtree: true });
+    }
+    applyLayout();
+  });
 })();
 </script>
 
