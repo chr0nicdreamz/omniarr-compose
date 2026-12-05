@@ -130,8 +130,14 @@
 
                     <!-- Action Bar -->
                     <div class="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <form action="/search/{{ item.id }}" method="post">
+                        <details id="omniDetailManageActions" class="border-slate-800/80 group">
+  <summary class="list-none cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-semibold select-none">
+    <span>Manage Actions</span>
+    <span class="text-slate-400 group-open:rotate-180 transition-transform">&#9662;</span>
+  </summary>
+  <div class="mt-3 flex flex-row flex-nowrap items-center gap-2 overflow-x-auto">
+<div class="flex flex-wrap items-center gap-2">
+                            <form action="/search/{{ item.id }}" method="post" class="inline-flex items-center m-0 shrink-0">
                                 <button type="submit" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-lg text-xs font-medium">
                                     🔍 {{ 'Auto Upgrade' if item.status == 'available' else 'Auto Search & Grab' }}
                                 </button>
@@ -148,9 +154,11 @@
                             {% endif %}
                         </div>
                         <form action="/delete/{{ item.id }}" method="post" onsubmit="return confirm('Remove {{ item.title }} from OmniArr?');">
-                            <button type="submit" class="text-rose-400 hover:text-rose-300 text-xs px-3 py-2">Remove Title</button>
+                            <button type="button" class="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-500 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer" id="omniRemoveTitleBtn">🗑️ Remove Title</button>
                         </form>
                     </div>
+  </div>
+</details>
                 </div>
             </div>
         </div>
@@ -561,5 +569,85 @@
             }
         }
     </script>
+
+<div id="omniConfirmRemoveModal" style="display:none; position:fixed; inset:0; background:rgba(5,8,18,0.78); z-index:9999; align-items:center; justify-content:center; padding:16px;">
+  <div style="background:#11172a; border:1px solid #334155; border-radius:12px; width:min(420px, 95vw); padding:20px; color:#f8fafc; box-shadow:0 20px 50px rgba(0,0,0,0.55);">
+    <div style="font-size:1rem; font-weight:700; margin-bottom:8px; color:#fda4af;">Confirm Deletion</div>
+    <p style="margin:0 0 18px 0; font-size:0.875rem; line-height:1.45; color:#cbd5e1;">
+      To delete this item, click confirm.
+    </p>
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button id="omniCancelRemoveBtn" type="button" style="padding:8px 14px; border-radius:8px; border:1px solid #475569; background:#1e293b; color:#e2e8f0; font-size:0.8125rem; font-weight:600; cursor:pointer;">
+        Cancel
+      </button>
+      <button id="omniConfirmDeleteBtn" type="button" style="padding:8px 14px; border-radius:8px; border:1px solid #f43f5e; background:#e11d48; color:#ffffff; font-size:0.8125rem; font-weight:600; cursor:pointer;">
+        Confirm
+      </button>
+    </div>
+  </div>
+</div>
+
+<script id="omniConfirmRemoveScript">
+(function() {
+  var pendingForm = null;
+  var modal = document.getElementById("omniConfirmRemoveModal");
+  var cancelBtn = document.getElementById("omniCancelRemoveBtn");
+  var confirmBtn = document.getElementById("omniConfirmDeleteBtn");
+  var triggerBtn = document.getElementById("omniRemoveTitleBtn");
+
+  function openConfirm(formEl) {
+    pendingForm = formEl || null;
+    if (modal) {
+      modal.style.display = "flex";
+    }
+  }
+
+  function closeConfirm() {
+    pendingForm = null;
+    if (modal) {
+      modal.style.display = "none";
+    }
+  }
+
+  if (triggerBtn) {
+    triggerBtn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openConfirm(triggerBtn.closest("form"));
+    });
+  }
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      closeConfirm();
+    });
+  }
+
+  if (modal) {
+    modal.addEventListener("click", function(ev) {
+      if (ev.target === modal) {
+        closeConfirm();
+      }
+    });
+  }
+
+  if (confirmBtn) {
+    confirmBtn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      var formToSubmit = pendingForm || (triggerBtn ? triggerBtn.closest("form") : null);
+      closeConfirm();
+      if (formToSubmit) {
+        if (typeof formToSubmit.requestSubmit === "function") {
+          formToSubmit.requestSubmit();
+        } else {
+          formToSubmit.submit();
+        }
+      }
+    });
+  }
+})();
+</script>
+
 </body>
 </html>

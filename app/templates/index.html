@@ -247,6 +247,20 @@ document.addEventListener("DOMContentLoaded", function() {
     .media-card-row { content-visibility: auto; contain-intrinsic-size: 72px; }
 </style>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style id="omniCardActionsInModalStyle">
+  .media-card form[action*="/search/"],
+  .media-card form[action*="/delete/"],
+  .media-card form[action*="remove" i],
+  .media-card button[onclick*="openManualSearch"],
+  .media-card button[onclick*="remove" i],
+  .media-card button[onclick*="delete" i],
+  .media-card a[href*="/delete/" i],
+  .media-card div.border-t:has(form[action*="/search/"]),
+  .media-card div.border-t:has(button[onclick*="openManualSearch"]),
+  .media-card div.border-t:has(form[action*="/delete/"]) {
+    display: none !important;
+  }
+</style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen">
     <div class="w-full px-3 sm:px-5 md:px-8 py-3 sm:py-5 overflow-x-hidden">
