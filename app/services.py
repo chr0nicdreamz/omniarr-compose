@@ -1277,10 +1277,27 @@ def build_clean_filename(item: MediaItem, src_name: str, cfg: dict) -> str:
     return src_name
 
 
+_BRACED_ID_RE = re.compile(r"\{(tmdb|imdb|tvdb)-([^}]+)\}", re.IGNORECASE)
+
+def extract_external_ids(raw_name: str) -> dict:
+    """Extracts {tmdb-...}, {imdb-...}, and {tvdb-...} IDs from folder or file names."""
+    found = {"tmdb_id": None, "imdb_id": None, "tvdb_id": None}
+    for kind, val in _BRACED_ID_RE.findall(raw_name or ""):
+        k = kind.lower()
+        v = val.strip()
+        if k == "tmdb" and v.isdigit():
+            found["tmdb_id"] = v
+        elif k == "imdb":
+            found["imdb_id"] = v if v.lower().startswith("tt") else f"tt{v}"
+        elif k == "tvdb" and v.isdigit():
+            found["tvdb_id"] = v
+    return found
+
 def clean_media_title(raw_name: str) -> tuple[str, int | None]:
     """Converts scene/dot-separated folder names (e.g. 'Troll.1986.1080p.BluRay...') into ('Troll', 1986)."""
     name = raw_name.strip()
     # Extract (YYYY) in parens first if present
+    name = _BRACED_ID_RE.sub("", name).strip()
     m_paren = re.search(r"\((19\d{2}|20\d{2})\)", name)
     year = int(m_paren.group(1)) if m_paren else None
     if m_paren:

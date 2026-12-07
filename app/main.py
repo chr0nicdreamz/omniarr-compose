@@ -2665,6 +2665,7 @@ async def api_search_wanted_cutoff(limit: int = 3, db: Session = Depends(get_db)
     q = db.query(MediaItem).filter(MediaItem.monitored == True, MediaItem.status == "available").order_by(MediaItem.id.desc()).all()
     searched = 0
     grabbed = 0
+    errors = []
     for item in q:
         if searched >= max(1, min(limit, 25)):
             break
@@ -2673,19 +2674,27 @@ async def api_search_wanted_cutoff(limit: int = 3, db: Session = Depends(get_db)
             continue
         searched += 1
         query = f"{item.title} {item.year}" if item.year else item.title
-        releases = await search_prowlarr(query, item.media_type, item.quality_profile, db)
+        try:
+            releases = await search_prowlarr(query, item.media_type, item.quality_profile, db)
+        except Exception as exc:
+            errors.append({"id": item.id, "title": item.title, "stage": "prowlarr", "error": f"{type(exc).__name__}: {exc}"})
+            continue
         if releases:
             best = releases[0]
             dl_link = best.get("downloadUrl") or best.get("magnetUrl") or best.get("guid")
             if dl_link:
-                t_hash = await send_to_qbittorrent(dl_link, item.id, db)
+                try:
+                    t_hash = await send_to_qbittorrent(dl_link, item.id, db)
+                except Exception as exc:
+                    errors.append({"id": item.id, "title": item.title, "stage": "qbittorrent", "error": f"{type(exc).__name__}: {exc}"})
+                    continue
                 if t_hash:
                     item.torrent_hash = t_hash
                     item.status = "downloading"
                     grabbed += 1
     if grabbed:
         db.commit()
-    return {"ok": True, "searched": searched, "grabbed": grabbed}
+    return {"ok": True, "searched": searched, "grabbed": grabbed, "errors": errors}
 
 
 # --- Fix Match Endpoints ---
