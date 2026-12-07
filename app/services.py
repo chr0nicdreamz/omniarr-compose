@@ -1343,6 +1343,8 @@ def scan_existing_library(db: Session) -> dict:
     all_items = db.query(MediaItem).all()
     existing_paths = {str(i.file_path).rstrip("/").lower() for i in all_items if i.file_path}
     existing_by_key = {(i.title.lower(), i.media_type): i for i in all_items}
+    existing_by_tmdb = {(str(i.tmdb_id).strip(), i.media_type): i for i in all_items if (i.tmdb_id or "").strip()}
+    existing_by_imdb = {(str(i.imdb_id).strip().lower(), i.media_type): i for i in all_items if (i.imdb_id or "").strip()}
     video_exts = (".mkv", ".mp4", ".avi", ".m4v", ".mov", ".m2ts")
     added = 0
     updated = 0
@@ -1377,8 +1379,13 @@ def scan_existing_library(db: Session) -> dict:
                         break
                 if not has_vid:
                     continue
+                ext_ids = extract_external_ids(entry.name.strip())
                 title, year = clean_media_title(entry.name.strip())
-                existing_item = existing_by_key.get((title.lower(), mtype))
+                existing_item = (
+                    (existing_by_tmdb.get((ext_ids["tmdb_id"], mtype)) if ext_ids.get("tmdb_id") else None)
+                    or (existing_by_imdb.get((ext_ids["imdb_id"].lower(), mtype)) if ext_ids.get("imdb_id") else None)
+                    or existing_by_key.get((title.lower(), mtype))
+                )
                 if existing_item is not None:
                     old_p = Path(existing_item.file_path) if existing_item.file_path else None
                     if not old_p or not old_p.exists():
